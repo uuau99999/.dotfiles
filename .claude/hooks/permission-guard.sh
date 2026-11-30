@@ -7,6 +7,9 @@
 #   - allow: 自动批准,不弹窗
 #   - deny:  自动拒绝
 #   - ask:   走正常权限流程(弹窗让用户决定)
+#
+# 注意:bypassPermissions / auto 模式下直接放行(见下方 0) 段)。
+# 因为 bypass 只跳过权限弹窗,hook 仍会执行;若不显式放行,黑名单会误伤。
 
 set -euo pipefail
 
@@ -47,6 +50,17 @@ ask() {
   }'
   exit 0
 }
+
+# ══════════════════════════════════════════════
+# 0) 放行模式:bypassPermissions / auto 下一律放行
+#    (bypass 只跳过权限弹窗,PreToolUse hook 仍会执行)
+# ══════════════════════════════════════════════
+MODE=$(echo "$INPUT" | jq -r '.permission_mode // empty')
+case "$MODE" in
+  bypassPermissions|auto)
+    allow
+    ;;
+esac
 
 # ══════════════════════════════════════════════
 # 1) 工具白名单:已知安全的非 Bash 工具自动批准
