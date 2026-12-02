@@ -53,8 +53,8 @@ cd ~/.dotfiles && stow .
 │   ├── apps/                  # zsh, nvim, tmux, git, claude-code, codex,
 │   │                          # herdr, sesh, aerospace, hammerspoon,
 │   │                          # sketchybar, fonts, uv/pipx-packages, ...
-│   ├── programs/              # custom package wrappers
-│   └── assets/fonts/
+│   ├── programs/              # custom package wrappers (sketchybar font, OpenMono Nerd, …)
+│   └── assets/fonts/          # private fonts (Ioskeley Mono); OpenMono Nerd is fetched, not vendored
 ├── .config/                   # Source of truth for app configs
 │   ├── nvim/                  # LazyVim
 │   ├── tmux/
@@ -111,9 +111,19 @@ cd ~/.dotfiles && stow .
 | Hammerspoon | `nix/apps/hammerspoon.nix` → `.hammerspoon/` |
 | SketchyBar | `nix/apps/sketchybar.nix` → `.config/sketchybar/` |
 | Terminals (ghostty/kitty/wezterm) | `home.nix` `home.file` |
+| OpenMono Nerd (terminal font) | `nix/programs/openmono-nerd.nix` → `home.packages`; macOS copy to `~/Library/Fonts` in `nix/apps/fonts.nix` |
 | Python CLIs | `uv-packages.nix` / `pipx-packages.nix` |
 
 ## App behavior notes for agents
+
+### Terminal font
+
+- Family in Ghostty, Kitty, WezTerm, and Alacritty: **OpenMono Nerd** (`OpenMono Nerd`). Regular OpenMono is the editor face (some symbols are two cells wide) and is not what these configs select.
+- Pin: GitHub release **v1.001** TTF zip, SIL OFL 1.1, fetched by `nix/programs/openmono-nerd.nix`. Do not vendor the binaries under `nix/assets/fonts/`.
+- Shipped styles: Regular, Bold, Italic, Bold Italic. Ghostty `font-style` is Regular — there is no Medium cut.
+- Linux: `home.packages` plus `fonts.fontconfig.enable` (`share/fonts`). macOS: `fonts.nix` activation copies the four TTFs to `~/Library/Fonts` so Core Text apps see them. That module is darwin-only (`home-darwin.nix`).
+- Alacritty's config in-repo sets the same family. It is not a `home.file` (Ghostty, Kitty, and WezTerm are).
+- Private Ioskeley Mono files under `nix/assets/fonts/` are still copied on macOS. They are no longer the Ghostty face.
 
 ### tmux
 

@@ -9,7 +9,7 @@ macOS-focused development environment managed with **Nix** ([nix-darwin](https:/
 | Package / system | Nix flakes, nix-darwin, home-manager, Homebrew (casks/brews) |
 | Shell | zsh + oh-my-zsh, fzf, zoxide, starship, carapace, television |
 | Editor | Neovim (LazyVim), lazygit, [gitu](https://github.com/altsem/gitu), delta |
-| Terminal | Ghostty (primary), Kitty, WezTerm, Alacritty |
+| Terminal | Ghostty (primary), Kitty, WezTerm, Alacritty — [OpenMono Nerd](https://openmono.com) |
 | Multiplexer | tmux (prefix `C-q`) + [sesh](https://github.com/joshmedeski/sesh) / [herdr](https://herdr.dev) |
 | Window mgmt | AeroSpace + SketchyBar + Hammerspoon |
 | AI tooling | Claude Code & Codex configs/hooks via home-manager |
@@ -98,8 +98,8 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 │   ├── home.nix                 # Shared packages & home.file
 │   ├── home-darwin.nix          # macOS-only home modules
 │   ├── apps/                    # Per-app home-manager modules
-│   ├── programs/                # Custom derivations (hammerspoon, sketchybar)
-│   └── assets/fonts/            # Private fonts (IoskeleyMono, etc.)
+│   ├── programs/                # Custom derivations (hammerspoon, sketchybar, openmono-nerd)
+│   └── assets/fonts/            # Private fonts copied to ~/Library/Fonts (Ioskeley Mono)
 ├── .config/
 │   ├── nvim/                    # LazyVim config
 │   ├── tmux/                    # tmux.conf + helper scripts
@@ -217,6 +217,19 @@ Typing `file.md` or `file.markdown` in zsh opens it with `mdd`.
 3. `darwin.nix` — dock/finder defaults, Touch ID sudo, Homebrew casks/brews, binary caches (Tsinghua mirror + cache.nixos.org).
 4. `home.nix` — shared CLI tools and imports under `nix/apps/`.
 5. `home-darwin.nix` — AeroSpace, SketchyBar, Hammerspoon, fonts (yabai available but secondary).
+
+### Terminal font
+
+Ghostty, Kitty, WezTerm, and Alacritty use **OpenMono Nerd** (family name `OpenMono Nerd`). That is the terminal cut of [OpenMono](https://github.com/anomalyco/openmono): every glyph is one cell wide. Regular OpenMono keeps some two-cell symbols and is not installed here.
+
+The TTF release is pinned in `nix/programs/openmono-nerd.nix` (v1.001, [SIL OFL 1.1](https://scripts.sil.org/OFL)). It is fetched at build time, not vendored under `nix/assets/fonts/`. Styles in the Nerd family are Regular, Bold, Italic, and Bold Italic.
+
+- Linux / WSL: the package is on `home.packages`. `fonts.fontconfig.enable` picks up `share/fonts`.
+- macOS: `nix/apps/fonts.nix` also copies the four TTFs into `~/Library/Fonts`, which is what Homebrew Ghostty, Kitty, and WezTerm (Core Text) actually load. Private Ioskeley Mono files stay installed the same way; they are no longer the terminal face.
+
+Alacritty's in-repo config sets the same family. Unlike Ghostty, Kitty, and WezTerm, it is not a `home.file`.
+
+After a rebuild (`darwin-rebuild switch` or `home-manager switch`, always with `--impure`), restart the terminal so it reloads the face.
 
 ### AI tooling
 
