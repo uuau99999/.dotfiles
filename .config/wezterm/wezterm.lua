@@ -11,7 +11,7 @@ local config = wezterm.config_builder()
 -- config.color_scheme = "Sonokai (Gogh)"
 config.color_scheme = "Catppuccin Macchiato (Gogh)"
 config.font = wezterm.font({
-	family = "FiraCode Nerd Font",
+	family = "OpenMono Nerd",
 	weight = "Regular",
 	style = "Normal",
 	-- harfbuzz_features = { "calt=0", "clig=0", "liga=0" },

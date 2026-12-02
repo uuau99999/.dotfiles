@@ -6,6 +6,9 @@
 let 
   user = env.user;
   homeDirectory = env.home;
+  # Terminal face. Linux fontconfig discovers it via share/fonts in this
+  # profile. macOS also copies the TTFs to ~/Library/Fonts (nix/apps/fonts.nix).
+  openmonoNerd = import ./programs/openmono-nerd.nix { inherit pkgs; inherit (pkgs) lib; };
 in
 
 {
@@ -43,6 +46,8 @@ in
   ]) ++ [
     # Magit-inspired TUI git client from flake input (github:altsem/gitu)
     gituPackage
+    # OpenMono Nerd v1.001 — one-cell-wide terminal font (SIL OFL 1.1).
+    openmonoNerd
   ];
 
   fonts.fontconfig.enable = true;

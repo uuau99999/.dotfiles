@@ -1,7 +1,7 @@
-# font-family = "Fira Code Medium"
-# font-family = "Fira Code"
-font-family = "Ioskeley Mono"
-font-style = "Medium"
+# OpenMono Nerd: every glyph is one cell wide. Styles are Regular, Bold,
+# Italic, and Bold Italic (no Medium).
+font-family = "OpenMono Nerd"
+font-style = "Regular"
 font-size = 22
 # theme = catppuccin-mocha
 theme = Monokai Pro
