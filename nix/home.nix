@@ -100,5 +100,6 @@ in
     ./apps/codex.nix
     ./apps/sesh.nix
     ./apps/herdr.nix
+    ./apps/rex.nix
   ];
 }

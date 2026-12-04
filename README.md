@@ -104,6 +104,7 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 │   ├── nvim/                    # LazyVim config
 │   ├── tmux/                    # tmux.conf + helper scripts
 │   ├── herdr/                   # herdr config + workspace helpers
+│   ├── rex/                     # Rex terminal multiplexer config
 │   ├── sesh/                    # sesh session picker
 │   ├── sketchybar/              # Status bar items/plugins/helper
 │   ├── ghostty/ kitty/ wezterm/ alacritty/
@@ -185,6 +186,28 @@ Prefix is also `C-q`. Auto Title names tabs/panes from cwd, git branch, and agen
 | `alt+h` / `alt+l` | Previous / next tab |
 | `alt+j` / `alt+k` | Next / previous agent |
 
+### rex
+
+Config lives at `.config/rex/init.lua` (read-only symlink; edit in-repo then rebuild). Prefix is also `C-q`. `cmd+k` keeps Rex's default session picker, and `prefix+f` opens the same one. `prefix+p` reads Git roots from `~/.tmux-repo` (the same file as the tmux/herdr sessionizers), picks a repository in Rex's native palette, then focuses the session whose label matches the repo name or creates one in the repo's directory. `prefix+l` toggles between the two most recently used sessions and remembers the pair in `~/.config/rex/last-session`; after a switch made by other means it falls back to Rex's focus history. `prefix+g`, `prefix+n`, and `prefix+m` toggle floating panes labeled `gitu`, `nvim`, and `scratch`; they are scoped to the session, so any tab finds the same pane, and minimizing keeps the program running. Tab switching keeps Rex's defaults: `ctrl+tab` / `ctrl+shift+tab` and `shift+cmd+]` / `shift+cmd+[`.
+
+| Keys | Action |
+|------|--------|
+| `prefix + r` | Reload config |
+| `prefix + c` | New tab |
+| `prefix + "` / `prefix + %` | Split down / right |
+| `prefix + 1..9` | Go to tab |
+| `prefix + l` | Toggle to the other of the two most recently used sessions |
+| `prefix + f` | Pick an existing session (`session.switch`) |
+| `prefix + p` | Pick a Git repo from `~/.tmux-repo`; focus or create its session |
+| `prefix + g` | Toggle the session's gitu floating pane |
+| `prefix + n` | Toggle the session's Neovim floating pane |
+| `prefix + m` | Toggle the session's scratch terminal floating pane |
+| `prefix + ,` | Rename current session |
+| `prefix + shift+x` | Close current session |
+| `alt+h` / `alt+l` | Focus pane left / right |
+| `M-Up` / `M-Down` | Focus pane up / down |
+| `alt+j` / `alt+k` | Next / previous tab |
+
 ### Shell aliases (selected)
 
 ```bash
@@ -256,6 +279,7 @@ LazyVim-based setup under `.config/nvim/`. Deployed pieces: `init.lua`, `lua/`, 
 | Claude/Codex hooks not executable after edit | Ensure `executable = true` in the corresponding `nix/apps/*.nix` module, then rebuild. |
 | CLI installer fails to write `~/.zshrc` | `~/.zshrc` should be a regular file that sources `~/.zshrc.home-manager`. If it is still a Nix symlink, rebuild. |
 | herdr cannot write `config.toml` | Symlink is read-only by design. Edit `.config/herdr/config.toml` in this repo and rebuild. |
+| rex cannot write `init.lua` | Symlink is read-only by design. Edit `.config/rex/init.lua` in this repo and rebuild. |
 | herdr Auto Title missing on a new machine | `herdr plugin install kryptamine/herdr-auto-title --ref v0.8.0 --yes`. Plugin starts on the next Herdr server start. |
 | herdr Floax missing on a new machine | `rustup update stable` if rustc is below 1.88, then `CC=/usr/bin/clang herdr plugin install Tyru5/herdr-floax --ref d6b283110c2e455fb3782595549895a840585e2b --yes`. Nix `gcc` as `cc` fails with `library not found for -liconv`. Plugin starts on the next Herdr server start; `prefix+m` needs a config rebuild. |
 | herdr Terminal Browser missing on a new machine | `herdr plugin install zenbu-labs/terminal-browser/herdr-plugin --ref v0.9.0 --yes`. Plugin build installs the CLI to `~/.local/bin` (needs Ghostty/Kitty graphics). `prefix+u` needs a config rebuild; plugin starts on the next Herdr server start. |
