@@ -14,6 +14,10 @@ rex.bind("ctrl+q>c", "client.tab.new")
 rex.bind("ctrl+q>shift+'", "pane.split", { direction = "down" })
 rex.bind("ctrl+q>shift+5", "pane.split", { direction = "right" })
 
+-- tmux: copy mode (vim-style scrollback selection) and clipboard paste.
+rex.bind("ctrl+q>[", "pane.copy_mode.enter")
+rex.bind("ctrl+q>]", "pane.paste")
+
 -- tmux: no-prefix pane navigation (vim-tmux-navigator style, no wrap at edges)
 rex.bind("alt+h", "pane.focus", { direction = "left", wrap = false })
 rex.bind("alt+l", "pane.focus", { direction = "right", wrap = false })

@@ -188,13 +188,15 @@ Prefix is also `C-q`. Auto Title names tabs/panes from cwd, git branch, and agen
 
 ### rex
 
-Config lives at `.config/rex/init.lua` (read-only symlink; edit in-repo then rebuild). Prefix is also `C-q`. `cmd+k` keeps Rex's default session picker, and `prefix+f` opens the same one. `prefix+p` reads Git roots from `~/.tmux-repo` (the same file as the tmux/herdr sessionizers), picks a repository in Rex's native palette, then focuses the session whose label matches the repo name or creates one in the repo's directory. `prefix+l` toggles between the two most recently used sessions and remembers the pair in `~/.config/rex/last-session`; after a switch made by other means it falls back to Rex's focus history. `prefix+g`, `prefix+n`, and `prefix+m` toggle floating panes labeled `gitu`, `nvim`, and `scratch`; they are scoped to the session, so any tab finds the same pane, and minimizing keeps the program running. Tab switching keeps Rex's defaults: `ctrl+tab` / `ctrl+shift+tab` and `shift+cmd+]` / `shift+cmd+[`.
+Config lives at `.config/rex/init.lua` (read-only symlink; edit in-repo then rebuild). Prefix is also `C-q`. `cmd+k` keeps Rex's default session picker, and `prefix+f` opens the same one. `prefix+p` reads Git roots from `~/.tmux-repo` (the same file as the tmux/herdr sessionizers), picks a repository in Rex's native palette, then focuses the session whose label matches the repo name or creates one in the repo's directory. `prefix+l` toggles between the two most recently used sessions and remembers the pair in `~/.config/rex/last-session`; after a switch made by other means it falls back to Rex's focus history. `prefix+g`, `prefix+n`, and `prefix+m` toggle floating panes labeled `gitu`, `nvim`, and `scratch`; they are scoped to the session, so any tab finds the same pane, and minimizing keeps the program running. Tab switching keeps Rex's defaults: `ctrl+tab` / `ctrl+shift+tab` and `shift+cmd+]` / `shift+cmd+[`. `prefix+[` enters Rex's vim-style Copy Mode (`shift+cmd+c` also works), and `prefix+]` pastes the clipboard.
 
 | Keys | Action |
 |------|--------|
 | `prefix + r` | Reload config |
 | `prefix + c` | New tab |
 | `prefix + "` / `prefix + %` | Split down / right |
+| `prefix + [` | Enter vim-style Copy Mode (`shift+cmd+c` also works) |
+| `prefix + ]` | Paste the clipboard into the focused pane |
 | `prefix + 1..9` | Go to tab |
 | `prefix + l` | Toggle to the other of the two most recently used sessions |
 | `prefix + f` | Pick an existing session (`session.switch`) |
