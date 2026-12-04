@@ -56,6 +56,11 @@ end)
 -- 	hs.execute("tmux neww ~/.config/tmux/tmux-clear", true)
 -- end)
 
+-- Auto-resize on app launch is temporarily disabled. AeroSpace now places and
+-- focuses windows itself, and sending alt+m to Raycast on every launch adds
+-- latency to workspace switches. Flip this to true to restore the old behavior.
+local autoResizeOnLaunch = false
+
 local function resizeApp()
 	-- send keyStroke to raycast to resize it.
 	hs.eventtap.keyStroke({ "alt" }, "m")
@@ -70,8 +75,10 @@ local function applicationWatcher(appName, eventType)
 	end
 end
 
-appResizeWatcher = hs.application.watcher.new(applicationWatcher)
-appResizeWatcher:start()
+if autoResizeOnLaunch then
+	appResizeWatcher = hs.application.watcher.new(applicationWatcher)
+	appResizeWatcher:start()
+end
 
 local function reloadConfig(files)
 	local doReload = false

@@ -164,16 +164,18 @@ cd ~/.dotfiles && stow .
 
 ### AeroSpace
 
-- Config generated inline in `nix/apps/aerospace.nix`
-- Vim-style focus/move: `alt+h/j/k/l`, `alt+shift+h/j/k/l`
-- Workspaces `1–9`; app routing (Ghostty/Kitty→I, Chrome→C, Spotify→S, VSCode→V, WeCom→W, …)
+- Config generated inline in `nix/apps/aerospace.nix`; targets AeroSpace 0.21 (`config-version = 2`, persistent workspaces `1`/`2`)
+- Two-workspace model: workspace 1 = every app except Rex, all floating (overlap allowed); workspace 2 = Rex, tiled
+- `on-window-detected` is first-match: `com.superlogical.rex` → workspace 2, then a catch-all floats everything else on workspace 1
+- Keys: `alt+1`/`alt+2` switch, `alt+shift+1`/`alt+shift+2` move window, `alt+tab` back-and-forth, `alt+shift+h/j/k/l` move, `alt+ctrl+f` fullscreen, `alt+shift+r` resize mode, `alt+shift+;` service mode
+- `alt+h/j/k/l` are intentionally unbound so Rex can use them for panes/tabs
 - Starts SketchyBar on startup; notifies SketchyBar on workspace change
 
 ### Hammerspoon
 
-- `alt+A` Cursor, `alt+B` Brave, `alt+C` Chrome, `alt+I` Ghostty, `alt+W` WeCom, `alt+S` Spotify, `alt+O` Obsidian, `alt+Z` Telegram, …
+- `alt+A` Cursor, `alt+B` Brave, `alt+C` Chrome, `alt+I`/`alt+R` Rex, `alt+W` WeCom, `alt+S` Spotify, `alt+Q` QQMusic, `alt+Y` YouTube Music, `alt+N` Notes, `alt+Z` Telegram, `alt+D` WeChat DevTools, `alt+E` Simulator
 - Auto input method switching (`input-source.lua`)
-- Auto-resize on app launch via Raycast `alt+m`
+- Auto-resize on app launch via Raycast `alt+m` is currently disabled (`autoResizeOnLaunch = false` in `init.lua`) because AeroSpace manages window placement and it added switching lag
 
 ### Shell aliases (from `zsh.nix`)
 

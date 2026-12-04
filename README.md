@@ -130,15 +130,18 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 
 | Keys | Action |
 |------|--------|
-| `alt+h/j/k/l` | Focus window |
-| `alt+shift+h/j/k/l` | Move window |
-| `alt+1..9` | Switch workspace |
-| `alt+shift+1..9` | Move node to workspace |
-| `alt+tab` | Workspace back-and-forth |
+| `alt+1` | Workspace 1 — all non-Rex apps |
+| `alt+2` | Workspace 2 — Rex |
+| `alt+shift+1` | Move window to workspace 1 |
+| `alt+shift+2` | Move window to workspace 2 |
+| `alt+tab` | Back-and-forth between the last two workspaces |
+| `alt+shift+h/j/k/l` | Move window left/down/up/right |
 | `alt+ctrl+f` | Fullscreen |
+| `alt+ctrl+shift+f` | Toggle floating/tiling |
 | `alt+shift+r` | Resize mode |
+| `alt+shift+;` | Service mode |
 
-Apps auto-route to workspaces (e.g. Ghostty/Kitty → `I`, Chrome → `C`, Spotify → `S`, VS Code → `V`, WeCom → `W`).
+There are only two persistent workspaces (AeroSpace 0.21, `config-version = 2`). Workspace **1** holds every app except Rex; all of its windows are floating, so they may overlap and stack. Workspace **2** holds Rex, tiled. Routing is first-match: `com.superlogical.rex` → workspace 2, then a catch-all rule floats everything else on workspace 1. `alt+h/j/k/l` are deliberately **not** bound by AeroSpace; they belong to Rex panes and tabs.
 
 ### Hammerspoon app launchers
 
@@ -147,13 +150,17 @@ Apps auto-route to workspaces (e.g. Ghostty/Kitty → `I`, Chrome → `C`, Spoti
 | `alt+A` | Cursor |
 | `alt+B` | Brave |
 | `alt+C` | Chrome |
-| `alt+I` | Ghostty |
+| `alt+I` / `alt+R` | Rex |
 | `alt+W` | 企业微信 |
+| `alt+Q` | QQMusic |
 | `alt+S` | Spotify |
-| `alt+O` | Obsidian |
-| `alt+Z` | Telegram |
+| `alt+Y` | YouTube Music |
 | `alt+N` | Notes |
+| `alt+Z` | Telegram |
+| `alt+D` | WeChat DevTools |
 | `alt+E` | Simulator |
+
+Auto-resize on app launch (Raycast `alt+m`) is currently disabled because AeroSpace manages window placement; see `autoResizeOnLaunch` in `.hammerspoon/init.lua`.
 
 ### tmux
 
@@ -287,6 +294,7 @@ LazyVim-based setup under `.config/nvim/`. Deployed pieces: `init.lua`, `lua/`, 
 | herdr Terminal Browser missing on a new machine | `herdr plugin install zenbu-labs/terminal-browser/herdr-plugin --ref v0.9.0 --yes`. Plugin build installs the CLI to `~/.local/bin` (needs Ghostty/Kitty graphics). `prefix+u` needs a config rebuild; plugin starts on the next Herdr server start. |
 | herdr CLI says `protocol_mismatch` / Auto Title not renaming | Homebrew upgraded the binary, but the old server is still running. `herdr server stop` then reattach with `herdr` (this exits pane processes; supported agents resume). After that, `prefix+a` restarts Auto Title without another server stop. |
 | SketchyBar missing | Installed via Homebrew (`FelixKratz/formulae/sketchybar`); AeroSpace starts it on login. |
+| SketchyBar shows no workspace items | If SketchyBar was already running while AeroSpace was stopped, `spaces.sh` ran without an AeroSpace server. Run `sketchybar --reload` after AeroSpace is up. |
 | tmux plugins missing | Open tmux and run `prefix + I`. |
 
 ## Contributing / personalizing
