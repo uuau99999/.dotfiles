@@ -44,7 +44,7 @@ in
     # "hammerspoon"
     "kitty"
     "wezterm"
-    "nikitabobko/tap/aerospace"
+    # "nikitabobko/tap/aerospace"  # disabled: poor experience
     "ghostty"
   ];
 
