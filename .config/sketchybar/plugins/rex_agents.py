@@ -153,13 +153,23 @@ def conversation(title, session, record, fallback="暂无对话标题"):
 
 
 def capsule_label(title, status, activity=""):
+    # Strip conversational lead-ins only when enough context remains.
+    brief = re.sub(r"^(?:接下来我会|接下来我将|接下来|我会先|我先|让我看看|我会|我将)[，,：: ]*", "", activity)
+    if len(brief) >= 5:
+        activity = brief
+    if activity.startswith(title) and title:
+        activity = activity[len(title):].lstrip(" ，。·：:-")
+    if activity and activity in title:
+        activity = ""
+    elif len(title) >= 5 and title in activity and len(title) >= len(activity) * 0.7:
+        title, activity = activity, ""
     # Keep the title and message together, with the timer anchored on the right.
     available = LABEL_WIDTH - text_width(status, CELL_WIDTH, 13)
     budget = available - CELL_WIDTH
     if activity and activity != title:
         separator = " · "
         room = budget - text_width(separator, CELL_WIDTH, 13)
-        reserve = min(room * 0.4, text_width(title, CELL_WIDTH, 13))
+        reserve = min(room * 0.35, text_width(title, CELL_WIDTH, 13))
         message = shorten(activity, room - reserve, CELL_WIDTH, 13)
         fitted = shorten(title, room - text_width(message, CELL_WIDTH, 13), CELL_WIDTH, 13)
         fitted += separator + message
@@ -223,6 +233,11 @@ class Island:
         self.rotation = []
         self.current = None
         self.rotate_at = 0
+        self.manual_until = 0
+        self.waiting = set()
+        self.expanded = False
+        self.recent = []
+        self.finished_at = []
         self.connected = False
         self.completion_until = 0
 
@@ -246,14 +261,22 @@ class Island:
             self.progress.pop(block, None)
         if r.get("progress") is None:
             r["progress"] = self.progress.get(block)
+        r["started"] = (old["started"] if old.get("state") in ACTIVE and old["app"] == r["app"]
+                        and old.get("owner") == r.get("owner") else r["since"])
         self.agents[block] = r
-        # A one-shot acknowledgement never enters the round-robin list.
-        # Some agents report idle directly, others send done followed by idle.
-        if r["state"] in ACTIVE or r["state"] == "error":
+        if r["state"] in ACTIVE:
             self.completion_until = 0
         elif (old.get("state") in ACTIVE and r["state"] in ("done", "idle")
-              and not any(a["state"] in ACTIVE for a in self.agents.values())):
-            self.completion_until = monotonic() + DONE_SECONDS
+              and old["app"] == r["app"] and old.get("owner") == r.get("owner")):
+            session = self.panes.get(block, "")
+            title = conversation(self.titles.get(block), session, old, session or old["app"])
+            elapsed = max(0, int(time() - old["started"]))
+            tick = monotonic()
+            self.finished_at = [t for t in self.finished_at if tick - t < DONE_SECONDS] + [tick]
+            self.recent.insert(0, (block, old["app"], title, f"{elapsed // 60:02}:{elapsed % 60:02}"))
+            del self.recent[3:]
+            if not any(a["state"] in ACTIVE for a in self.agents.values()):
+                self.completion_until = tick + DONE_SECONDS
 
     def scan(self):
         panes = {}
@@ -337,30 +360,52 @@ class Island:
         elif sender == "mouse.exited" and self.hover == name:
             self.close_at = monotonic() + 0.35
         elif sender == "mouse.scrolled" and self.agents:
-            self.offset = (self.offset + (1 if int(delta or 0) < 0 else -1)) % len(self.agents)
+            if not int(delta or 0):
+                return
+            step = 1 if int(delta) < 0 else -1
+            if name == "rex.agents" and self.current in self.rotation:
+                self.current = self.rotation[(self.rotation.index(self.current) + step) % len(self.rotation)]
+                self.manual_until = monotonic() + 10
+            elif len(self.order) > ROWS:
+                self.offset = (self.offset + step) % len(self.order)
+        elif sender == "mouse.clicked" and name == "toggle-idle":
+            self.expanded = not self.expanded
+            self.offset = 0
         elif sender == "mouse.clicked":
             self.hover = None
             self.offset = self.close_at = 0
+            self.expanded = False
             if name in self.agents:
                 focus_block(name)
         elif sender == "forced":
             self.last.clear()
             self.hover = None
             self.offset = self.close_at = 0
+            self.expanded = False
 
     def rotate(self, eligible, tick):
         # Keep round-robin order independent of popup sorting and scrolling.
-        old_count = len(self.rotation)
         self.rotation = [b for b in self.rotation if b in eligible]
         self.rotation.extend(b for b in eligible if b not in self.rotation)
-        if not self.rotation:
-            self.current = None
-        elif self.current not in self.rotation or old_count < 2:
-            self.current = self.rotation[0]
+        waiting = [b for b in self.rotation if self.agents[b]["state"] == "blocked"]
+        new_wait = next((b for b in waiting if b not in self.waiting), None)
+        self.waiting = set(waiting)
+        pool = waiting or self.rotation
+        if new_wait or self.current not in self.rotation:
+            if new_wait and not self.hover:
+                self.offset = 0
+            self.current = new_wait or (pool[0] if pool else None)
+            self.manual_until = 0
+            self.rotate_at = tick + ROTATION_SECONDS
+        elif tick < self.manual_until:
+            return self.current
+        elif self.current not in pool:
+            self.current = pool[0]
+            self.rotate_at = tick + ROTATION_SECONDS
+        elif self.hover or len(pool) == 1:
             self.rotate_at = tick + ROTATION_SECONDS
         elif tick >= self.rotate_at:
-            index = (self.rotation.index(self.current) + 1) % len(self.rotation)
-            self.current = self.rotation[index]
+            self.current = pool[(pool.index(self.current) + 1) % len(pool)]
             self.rotate_at = tick + ROTATION_SECONDS
         return self.current
 
@@ -369,6 +414,7 @@ class Island:
         if self.close_at and tick >= self.close_at:
             self.hover = None
             self.close_at = self.offset = 0
+            self.expanded = False
         if self.hover and tick >= self.focus_at:
             self.focus = focused_block()
             self.focus_at = tick + 0.75
@@ -376,20 +422,27 @@ class Island:
         ids = sorted(agents, key=lambda b: (ORDER.index(agents[b]["state"]), agents[b]["since"], b))
         eligible = [b for b in ids if agents[b]["state"] in ACTIVE]
         current = self.rotate(eligible, tick)
-        # Preserve the order the user saw while moving into the popup.
-        if self.hover:
-            ids = ([b for b in self.order if b in self.agents]
-                   + [b for b in ids if b not in self.order])
-        self.order = ids
-        self.offset %= max(len(ids), 1)
-        ids = ids[self.offset:] + ids[:self.offset]
+        counts = Counter(r["state"] for r in agents.values())
+        idle = [b for b in ids if agents[b]["state"] in ("idle", "done")]
+        visible = ids if self.expanded else [b for b in ids if b not in idle]
+        # Freeze visible click targets while the pointer crosses popup rows.
+        if self.hover and self.hover.startswith(("rex.row.", "rex.title.", "rex.message.")):
+            visible = ([b for b in self.order if b in visible] +
+                       [b for b in visible if b not in self.order])
+        self.order = visible
+        self.offset = self.offset % len(visible) if len(visible) > ROWS else 0
+        rows = visible[self.offset:] + visible[:self.offset]
+        recent = [entry for entry in self.recent if entry[0] in agents]
         fields = {}
         color, icon, label = COLORS["idle"], ":terminal:", "Rex" if self.connected else "离线"
         phase = "empty" if self.connected else "offline"
         completing = current is None and tick < self.completion_until
         groups = idle_groups(agents) if ids and current is None and not completing else []
         if completing:
-            phase, label, color = "done", "✓  完成", COLORS["done"]
+            phase, color = "done", COLORS["done"]
+            _, app, title, duration = self.recent[0]
+            label = (f"✓  {len(self.finished_at)} 个任务已完成" if len(self.finished_at) > 1
+                     else f"✓  {app} · {shorten(title, 26)}  {duration}")
         elif groups:
             phase, label, color = "resting", "idle", "0x00363b52"
         elif ids and current is None:
@@ -424,7 +477,12 @@ class Island:
             label = describe(r, now) if state == "working" else marker + " " + describe(r, now)
             if len(self.rotation) > 1:
                 position = self.rotation.index(current) + 1
-                label += f"  {position}/{len(self.rotation)}"
+                total = len(self.rotation)
+                indicator = f"{position}/{total}"
+                if total <= 5:
+                    indicator = "".join("●" if b == current else "◆" if b in self.waiting else "○"
+                                        for b in self.rotation)
+                label += "  " + indicator
             if state == "working":
                 # SketchyBar measures ink bounds, even with a monospaced font.
                 # Anchor the text first and reserve the widest spinner frame.
@@ -432,34 +490,54 @@ class Island:
             session = self.panes.get(current, "")
             title = conversation(self.titles.get(current), session, r, session or r["app"])
             label = capsule_label(title, label, self.activity_text(current, r))
-        for i in range(ROWS):
-            name, detail = f"rex.row.{i}", f"rex.title.{i}"
-            if i >= len(ids):
-                fields[name] = fields[detail] = ("drawing=off", click_script(None))
+        stats = f"Agents    {counts['blocked']} 等待    {counts['working']} 运行    {len(idle)} 空闲"
+        if counts["error"]:
+            stats += f"    {counts['error']} 出错"
+        if len(rows) > ROWS:
+            stats += f"    ↕ {self.offset + 1}/{len(rows)}"
+        fields["rex.stats"] = ("drawing=on", "label=" + stats)
+        idle_counts = Counter(agents[b]["app"] for b in idle)
+        summary = "   ".join(f"{app} {count}" for app, count in idle_counts.items())
+        fields["rex.fold"] = (("drawing=on", click_script("toggle-idle"),
+                               "label=" + ("▾  收起空闲会话" if self.expanded else f"▸  空闲 {len(idle)}    {shorten(summary, 37)}"))
+                              if idle else ("drawing=off",))
+        for i in range(3):
+            name = f"rex.recent.{i}"
+            if i >= len(recent):
+                fields[name] = ("drawing=off",)
                 continue
-            bid = ids[i]
+            bid, app, title, duration = recent[i]
+            fields[name] = ("drawing=on", click_script(bid), "label.color=" + COLORS["done"],
+                            f"label=✓  {app} · {shorten(title, 32)}  {duration}")
+        for i in range(ROWS):
+            name, detail, message = f"rex.row.{i}", f"rex.title.{i}", f"rex.message.{i}"
+            if i >= len(rows):
+                fields[name] = fields[detail] = fields[message] = ("drawing=off", click_script(None))
+                continue
+            bid = rows[i]
             r = agents[bid]
             session = self.panes.get(bid, "…")
-            title = shorten(conversation(self.titles.get(bid), session, r), 48)
+            title = conversation(self.titles.get(bid), session, r)
             activity = self.activity_text(bid, r)
-            if activity and activity != title:
-                title = shorten(title, 24) + " · " + shorten(activity, 21)
             focused = bid == self.focus
             prefix = "当前   " if focused else ""
-            header = f"{prefix}Session  {shorten(session, 19)}   ·   {describe(r, now)}"
+            header = f"{prefix}{shorten(session, 24)}   ·   {describe(r, now)}"
             logo = LOGOS.get(r["app"])
             face = "sketchybar-app-font:Regular:16.0" if logo else "SF Pro:Bold:12.0"
             common = ("drawing=on", click_script(bid), "background.drawing=on",
                       "background.color=0xff363b52" if focused else "background.color=0x001e1e2e")
             fields[name] = (*common, "icon.font=" + face, "icon=" + (logo or r["app"]),
                             "icon.color=" + ACCENTS.get(r["app"], accent(r)),
-                            "label.color=" + accent(r), "label=" + header)
-            fields[detail] = (*common, "label.color=0xffcad3f5", "label=" + title)
+                            "label.color=" + ("0xffeed49f" if r["state"] == "blocked" else accent(r)),
+                            "label=" + header)
+            fields[detail] = (*common, "label.color=0xffcad3f5", "label=" + shorten(title, 48))
+            fields[message] = ((*common, "label=" + shorten(activity, 54))
+                               if activity and activity != title else ("drawing=off", click_script(None)))
         font = "OpenMono Nerd:Bold:13.0" if current else "SF Pro:Semibold:12.0"
         width = str(ACTIVE_WIDTH) if current else "39" if groups else str(22 + 7 * text_width(label))
         ink = foreground(color)
         fields["rex.agents"] = (
-            click_script(current), "padding_left=" + ("0" if groups else "6"),
+            click_script(self.recent[0][0] if completing else current), "padding_left=" + ("0" if groups else "6"),
             "icon.drawing=" + ("on" if current else "off"),
             "label.padding_left=" + ("6" if groups else "2" if current else "11"),
             "width=" + width, "align=left", "label.font=" + font,

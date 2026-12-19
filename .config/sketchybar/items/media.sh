@@ -9,7 +9,7 @@ sketchybar --add event spotify_change $SPOTIFY_EVENT \
   popup.drawing=off \
   popup.horizontal=on \
   popup.align=center \
-  associated_display=active \
+  display=main \
   updates=on \
   update_freq=3 \
   icon.drawing=off \
@@ -17,7 +17,7 @@ sketchybar --add event spotify_change $SPOTIFY_EVENT \
   icon.font="sketchybar-app-font:Regular:16.0" \
   icon.color="$MEDIA_ACCENT" \
   ignore_association=on \
-  --subscribe media.name mouse.entered mouse.exited mouse.exited.global \
+  --subscribe media.name mouse.entered mouse.exited \
   \
   --add item media.cover left \
   --set media.cover icon.drawing=off script="$PLUGIN_DIR/media.sh" \

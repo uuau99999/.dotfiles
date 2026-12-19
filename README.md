@@ -149,7 +149,7 @@ Spaceman uses explicit bindings only (`defaults = false`). Named workspaces `A`�
 
 SketchyBar runs on the main display. The song and cover appear between the Apple menu and the workspace numbers. Each numbered item shows one icon per tiled or floating window. The current workspace stays highlighted even when empty. Click a number to switch. The label `0` selects workspace 10. Rex uses the terminal glyph and Codex uses the OpenAI glyph.
 
-Hover over the song or cover to open the music controls. They stay open while hovering over the buttons and close when the pointer leaves. The button shows the next action. Homebrew supplies `media-control` for playback state and `nowplaying-cli` for metadata.
+Hover over the song to center the controls below its title, or enter from the cover to align them to the title’s right edge. The controls stay in place while moving to a button and close when the pointer leaves. The button shows the next action. Homebrew supplies `media-control` for playback state and `nowplaying-cli` for metadata.
 
 Spaceman assigns all ten workspaces to `main` with `per_display_workspaces = false`. Existing writable configs need a one-time update for this routing. Run `spaceman config set per_display_workspaces false` followed by `for i in {1..10}; do spaceman workspaces assign "$i" main; done` in zsh. Check with `spaceman workspaces list`. After rebuilding, run `sketchybar --reload`.
 
@@ -170,7 +170,13 @@ Review new hooks in each client and start fresh sessions. Rebuilds preserve unre
 
 The active capsule pairs the title with a short excerpt of the latest public assistant update. It keeps that update through gaps until Rex ends the task. Without an update it uses the Rex status or title. Completion and idle counts stay compact. Codex, Claude and Grok read at most the last 256 KiB of the matching local transcript. The hooks skip prompt, reasoning and tool records. Excerpts are local but visible on screen and may contain sensitive text quoted by the assistant.
 
-The capsule cycles only through working agents and those waiting for input, every three seconds. Completed tasks leave the rotation and its count immediately. When the last active agent finishes, the capsule shows a green check for three seconds before the idle summary. The active capsule stays 420 points wide during rotation. Truncated conversation titles end in `...` to leave room for status and timing. It falls back to the Rex session name. Click it to focus the agent currently shown. When no agent is working or waiting for input, the capsule groups idle panes by agent with a colored logo and count per group, followed by `idle`. Agents without a matching glyph use a short name. Errors stay out of idle counts. Hover to see every agent, including idle ones. The popup uses an agent logo when available and the full agent name otherwise. Both lines open the same pane. The highlighted row marked `当前` identifies the focused pane in Rex’s current session, independently of rotation. Scroll to browse the list or click a row to select its session, tab and pane. Rex must be running and the agent must publish program status. The widget never starts the Rex server.
+The active capsule stays 420 points wide. It trims introductory phrases and repeated titles, reserves up to 35% of the available text area for the title when both fields are long, and gives spare room to the other field. Waiting panes take priority. Multiple waiting panes rotate every three seconds until all are unblocked, then working panes resume rotation. The dots show the displayed pane (●), other waiting panes (◆) and working panes (○). More than five panes use a numeric position.
+
+- Scroll over the capsule to select any active pane for ten seconds. A new request for input takes priority. Click to focus the displayed pane.
+- Hover to pause automatic cycling. The dashboard shows state counts and separate session, title and progress lines. The highlighted row marked `当前` identifies the focused Rex pane. Click any line to focus that pane. Click the idle summary to expand or collapse idle panes. Scroll over the dashboard to browse more than seven panes.
+- When the last active task finishes, a three-second notification shows its title and observed duration, or a count for simultaneous completions. The dashboard keeps up to three recent completions in memory. Clicking a record returns to its original pane if still available. The idle capsule shows counts by agent.
+
+Rex must be running and report program status. The widget never starts the Rex server.
 
 ### Hammerspoon app launchers
 

@@ -277,12 +277,20 @@ case "$SENDER" in
     ;;
   mouse.entered)
     echo "$NAME" > "$cache/hover"
-    sketchybar --set media.name popup.drawing=on
+    # Keep the popup stationary while crossing from the cover to its buttons.
+    case "$NAME" in
+      media.cover)
+        sketchybar --set media.name popup.align=right popup.drawing=on ;;
+      media.name)
+        if ! sketchybar --query media.name | jq -e '.popup.drawing == "on"' >/dev/null; then
+          sketchybar --set media.name popup.align=center popup.drawing=on
+        fi ;;
+    esac
     sync_playback
     ;;
-  mouse.exited|mouse.exited.global)
+  mouse.exited)
     # Allow crossing the gap from the song or cover to the popup buttons.
-    if [[ "$SENDER" == mouse.exited.global || $(cat "$cache/hover" 2>/dev/null) == "$NAME" ]]; then
+    if [[ $(cat "$cache/hover" 2>/dev/null) == "$NAME" ]]; then
       : > "$cache/hover"
       sleep 0.35
       if [[ ! -s "$cache/hover" ]]; then
