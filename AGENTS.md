@@ -59,6 +59,7 @@ cd ~/.dotfiles && stow .
 │   ├── nvim/                  # LazyVim
 │   ├── tmux/
 │   ├── herdr/
+│   ├── rex/
 │   ├── sesh/
 │   ├── sketchybar/
 │   ├── ghostty/ kitty/ wezterm/ alacritty/
@@ -106,6 +107,7 @@ cd ~/.dotfiles && stow .
 | Claude Code | `nix/apps/claude-code.nix` → `~/.claude/CLAUDE.md` + hooks; `settings.json` is not a `home.file` |
 | Codex hook scripts | `nix/apps/codex.nix` → `~/.codex/hooks/*.py`; `hooks.json` is not a `home.file` |
 | herdr | `nix/apps/herdr.nix` → `.config/herdr/` (GitHub plugins stay in `~/.config/herdr/plugins/`, not HM) |
+| Rex | `nix/apps/rex.nix` → `.config/rex/init.lua` |
 | sesh | `nix/apps/sesh.nix` → `.config/sesh/` |
 | AeroSpace TOML | `nix/apps/aerospace.nix` (inline) |
 | Hammerspoon | `nix/apps/hammerspoon.nix` → `.hammerspoon/` |
@@ -132,7 +134,16 @@ cd ~/.dotfiles && stow .
 - Plugins via TPM: tpm, tokyo-night-tmux, tmux-floax, tmux-cpu, tmux-nerd-font-window-name
 - Session picker: `prefix + f` → `tv sesh` popup; `prefix + l` → last sesh
 - Helper scripts: `tmux-sessionizer`, `tmux-fzf`, `tmux-clear`, `tmux-cht.sh`, `tmux-tldr`, `tmux-lastsession`, `tmux-preview`
+- `tmux-sessionizer` is dual-mode: default is tmux (zsh alias `p`, `tmux-fzf` fallback). `--rex` or a Rex terminal (`REX_BLOCK`) uses Rex sessions instead: repo basename as the label, plain shell on create, then `rex -C <client> do session.select`. Remote Control must be on.
 - Shell aliases: `p` / `f` / `x` wrap sessionizer / fzf / clear
+
+### Rex
+
+- Config lives in `.config/rex/init.lua`, deployed as a **read-only** symlink. Edit in-repo, then rebuild.
+- Prefix: **`C-q`**. `prefix+p` opens a floating layer labeled `sessionizer` that runs `bash ~/.config/tmux/tmux-sessionizer --rex` with `shell = "none"`. A second press focuses the existing layer instead of creating another.
+- Session names use the repo `basename` with no `tr . _`. New sessions start a plain shell in the selected directory.
+- `pick_git_session` remains in `init.lua` unbound, for rollback to Rex's native palette.
+- Switching the visible session from the script requires Remote Control in Rex Settings > General.
 
 ### herdr
 

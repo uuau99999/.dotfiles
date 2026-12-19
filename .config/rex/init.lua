@@ -1,5 +1,6 @@
 -- Rex configuration migrated from tmux and Herdr.
--- Prefix is ctrl+q. The session helpers below read ~/.tmux-repo, the same repo
+-- Prefix is ctrl+q. prefix+p opens tmux-sessionizer in a floating layer.
+-- The unbound pick_git_session helper still reads ~/.tmux-repo, the same repo
 -- list used by the tmux and Herdr sessionizers.
 
 -- tmux: repeat key mode (backs tmux `bind -r`)
@@ -232,7 +233,6 @@ rex.action{
 -- Sessions: toggle last session, pick, create by Git repo, rename, close.
 rex.bind("ctrl+q>l", "last_session")
 rex.bind("ctrl+q>f", "session.switch")
-rex.bind("ctrl+q>p", "pick_git_session")
 rex.bind("ctrl+q>,", "session.rename")
 rex.bind("ctrl+q>shift+x", "session.close")
 
@@ -347,6 +347,47 @@ rex.action{
   end,
 }
 
+-- prefix+p opens the tmux sessionizer in a floating layer. Reuse an already
+-- open layer so a second press does not start another picker. pick_git_session
+-- stays defined above, unbound, so the native palette can be restored later.
+rex.action{
+  name = "open_sessionizer",
+  title = "Session: Open Git Sessionizer",
+  category = "Session",
+  run = function(ctx)
+    local label = "sessionizer"
+    local view = rex.session.view{}
+    local _, layer = find_floating_layer(view, label)
+    if layer then
+      local ok, err = rex.session.set_layer_state{
+        layer_id = layer.layer_id,
+        state = "normal",
+        focus = true,
+      }
+      if not ok then error(err or (label .. ": focus failed"), 0) end
+      return
+    end
+
+    local r, err = rex.session.new_layer{
+      bounds = { 0.04, 0.04, 0.92, 0.92 },
+      focus = true,
+      layout = rex.layout.block{
+        flavor = "com.superlogical.terminal.shell",
+        options = {
+          command = { "bash", home .. "/.config/tmux/tmux-sessionizer", "--rex" },
+          shell = "none",
+          cwd = current_pwd(),
+        },
+      },
+    }
+    if not r then error(err or (label .. ": new_layer failed"), 0) end
+    if r.block_ids and r.block_ids[1] then
+      rex.session.set_block_label{ block_id = r.block_ids[1], label = label }
+    end
+  end,
+}
+
+rex.bind("ctrl+q>p", "open_sessionizer")
 rex.bind("ctrl+q>g", "toggle_gitu")
 rex.bind("ctrl+q>n", "toggle_nvim")
 rex.bind("ctrl+q>m", "toggle_scratch_terminal")
