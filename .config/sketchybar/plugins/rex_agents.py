@@ -42,6 +42,7 @@ SYMBOL = {"blocked": "!", "error": "×", "working": "◉", "done": "✓", "idle"
 ROWS = 7
 ROTATION_SECONDS = 3
 DONE_SECONDS = 3
+ACTIVE = ("working", "blocked")
 
 
 def idle_groups(agents):
@@ -180,6 +181,7 @@ class Island:
         self.current = None
         self.rotate_at = 0
         self.connected = False
+        self.completion_until = 0
 
     def refresh(self, block):
         r = agent(self.records.get(block, {}).values())
@@ -196,6 +198,13 @@ class Island:
         if r.get("progress") is None:
             r["progress"] = self.progress.get(block)
         self.agents[block] = r
+        # A one-shot acknowledgement never enters the round-robin list.
+        # Some agents report idle directly, others send done followed by idle.
+        if r["state"] in ACTIVE or r["state"] == "error":
+            self.completion_until = 0
+        elif (old.get("state") in ACTIVE and r["state"] in ("done", "idle")
+              and not any(a["state"] in ACTIVE for a in self.agents.values())):
+            self.completion_until = monotonic() + DONE_SECONDS
 
     def scan(self):
         panes = {}
@@ -293,7 +302,7 @@ class Island:
             self.focus_at = tick + 0.75
         agents = {bid: display_record(r, now) for bid, r in self.agents.items()}
         ids = sorted(agents, key=lambda b: (ORDER.index(agents[b]["state"]), agents[b]["since"], b))
-        eligible = [b for b in ids if agents[b]["state"] in ("working", "blocked")]
+        eligible = [b for b in ids if agents[b]["state"] in ACTIVE]
         current = self.rotate(eligible, tick)
         # Preserve the order the user saw while moving into the popup.
         if self.hover:
@@ -306,8 +315,11 @@ class Island:
         color, icon, label = COLORS["idle"], ":terminal:", "Rex" if self.connected else "离线"
         phase = "empty" if self.connected else "offline"
         width = None
-        groups = idle_groups(agents) if ids and current is None else []
-        if groups:
+        completing = current is None and tick < self.completion_until
+        groups = idle_groups(agents) if ids and current is None and not completing else []
+        if completing:
+            phase, label, color = "done", "✓  完成", COLORS["done"]
+        elif groups:
             phase, label, color = "resting", "idle", "0x00363b52"
         elif ids and current is None:
             phase, label, color = "error", "出错", COLORS["error"]
