@@ -153,6 +153,12 @@ The music controls open for three seconds when playback starts or the song chang
 
 Spaceman assigns all ten workspaces to `main` with `per_display_workspaces = false`. Existing writable configs need a one-time update for this routing. Run `spaceman config set per_display_workspaces false` followed by `for i in {1..10}; do spaceman workspaces assign "$i" main; done` in zsh. Check with `spaceman workspaces list`. After rebuilding, run `sketchybar --reload`.
 
+### Rex agent activity
+
+The capsule beside CPU replaces weather and memory. Working agents use distinct colors in the capsule and popup (Codex white, Claude orange, Gemini blue, Cursor silver, Copilot purple, OpenCode mint, Grok cyan, Pi pink). Waiting agents pulse amber. The popup shows errors in red and completed tasks in green for three seconds. The timer measures time since the observed status began. A reported percentage replaces it when available. Each reporting terminal counts once, including panes with subtasks.
+
+The capsule cycles only through working agents and those waiting for input, every three seconds. Completed tasks leave the rotation and its count immediately. Click it to focus the agent currently shown. When no agent is working or waiting for input, the capsule groups idle panes by agent with a colored logo and count per group, followed by `idle`. Agents without a matching glyph use a short name. Errors stay out of idle counts. Hover to see every agent, including idle ones. The popup uses an agent logo when available and the full agent name otherwise. Both lines open the same pane. The highlighted row marked `当前` identifies the focused pane in Rex’s current session, independently of rotation. Scroll to browse the list or click a row to select its session, tab and pane. Rex must be running and the agent must publish program status. The widget never starts the Rex server.
+
 ### Hammerspoon app launchers
 
 | Keys | App |
@@ -303,6 +309,7 @@ LazyVim-based setup under `.config/nvim/`. Deployed pieces: `init.lua`, `lua/`, 
 | herdr Floax missing on a new machine | `rustup update stable` if rustc is below 1.88, then `CC=/usr/bin/clang herdr plugin install Tyru5/herdr-floax --ref d6b283110c2e455fb3782595549895a840585e2b --yes`. Nix `gcc` as `cc` fails with `library not found for -liconv`. Plugin starts on the next Herdr server start; `prefix+m` needs a config rebuild. |
 | herdr Terminal Browser missing on a new machine | `herdr plugin install zenbu-labs/terminal-browser/herdr-plugin --ref v0.9.0 --yes`. Plugin build installs the CLI to `~/.local/bin` (needs Ghostty/Kitty graphics). `prefix+u` needs a config rebuild; plugin starts on the next Herdr server start. |
 | herdr CLI says `protocol_mismatch` / Auto Title not renaming | Homebrew upgraded the binary, but the old server is still running. `herdr server stop` then reattach with `herdr` (this exits pane processes; supported agents resume). After that, `prefix+a` restarts Auto Title without another server stop. |
+| Rex capsule offline | Open Rex and check `sketchybar --query rex.agents`. The listener retries automatically. For errors inspect `~/Library/Caches/sketchybar-rex/listener.log`. |
 | SketchyBar missing | Installed via Homebrew (`FelixKratz/formulae/sketchybar`). Start it with `brew services start sketchybar`. |
 | SketchyBar music missing | The media widget uses Homebrew `nowplaying-cli` from nix-darwin. If `nowplaying-cli get title` returns `null` during playback on macOS 26, upgrade with `brew upgrade nowplaying-cli` (tested with 2.1.0). |
 | Spaceman missing or wrong app | Rebuild so nix-darwin installs cask `anomaly-spaceman`. Confirm `defaults read /Applications/Spaceman.app/Contents/Info CFBundleIdentifier` is `anomaly.spaceman`. Bare `spaceman` is a different app. |
