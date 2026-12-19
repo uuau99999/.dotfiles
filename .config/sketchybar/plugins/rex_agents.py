@@ -41,6 +41,9 @@ KINDS = {"permission": "待授权", "question": "待回答", "auth": "待登录"
 SYMBOL = {"blocked": "!", "error": "×", "working": "◉", "done": "✓", "idle": "·"}
 ROWS = 7
 ROTATION_SECONDS = 3
+ACTIVE_WIDTH = 320  # Points, including logo and horizontal padding.
+LABEL_WIDTH = ACTIVE_WIDTH - 54  # Logo, padding and widest spinner ink bounds.
+CELL_WIDTH = 7.8  # OpenMono Nerd at 13pt
 DONE_SECONDS = 3
 ACTIVE = ("working", "blocked")
 
@@ -109,23 +112,39 @@ def clean(value):
     return " ".join((value or "").replace("\x00", "").split())
 
 
-def shorten(text, limit):
-    units = 0
+def text_width(text, narrow=1, wide=2):
+    return sum(wide if east_asian_width(c) in "WF" else narrow for c in text)
+
+
+def shorten(text, limit, narrow=1, wide=2):
+    suffix = "..."[:int(limit // narrow)]
+    units = end = 0
     for i, char in enumerate(text):
-        units += 2 if east_asian_width(char) in "WF" else 1
+        units += wide if east_asian_width(char) in "WF" else narrow
+        if units <= limit - len(suffix) * narrow:
+            end = i + 1
         if units > limit:
-            return text[:i].rstrip() + "…"
+            return text[:end].rstrip(" .") + suffix
     return text
 
 
-def conversation(title, session, record, limit=48, fallback="暂无对话标题"):
+def conversation(title, session, record, fallback="暂无对话标题"):
     # Codex rotates a braille prefix and appends the project to its OSC title.
     title = re.sub(r"^[\u2800-\u28ff]\s*", "", clean(title))
     if session and title.endswith(" | " + session):
         title = title[:-(len(session) + 3)].rstrip()
     if title.casefold() in ("", session.casefold(), record["app"].casefold()):
         title = clean(record.get("title"))
-    return shorten(title or fallback, limit)
+    return title or fallback
+
+
+def capsule_label(title, status):
+    # Size the title and its suffix with the same metrics as the status.
+    available = LABEL_WIDTH - text_width(status, CELL_WIDTH, 13)
+    fitted = shorten(title, max(3 * CELL_WIDTH, available - CELL_WIDTH), CELL_WIDTH, 13)
+    spare = available - text_width(fitted, CELL_WIDTH, 13)
+    gap = 1 if fitted != title else max(1, int(spare / CELL_WIDTH))
+    return fitted + " " * gap + status
 
 
 def stamp(record):
@@ -357,15 +376,10 @@ class Island:
                 # SketchyBar measures ink bounds, even with a monospaced font.
                 # Anchor the text first and reserve the widest spinner frame.
                 label += " " + marker
-            # Reserve space for the timer, spinner and rotation counter first.
-            # Count wide characters separately so CJK titles fit the same bar.
-            status_units = sum(2 if east_asian_width(c) in "WF" else 1 for c in label)
             session = self.panes.get(current, "")
-            title = conversation(self.titles.get(current), session, r,
-                                 limit=min(26, max(8, 34 - status_units)),
-                                 fallback=session or r["app"])
-            label = f"{title}  {label}"
-            width = str(44 + sum(13 if east_asian_width(c) in "WF" else 8 for c in label))
+            title = conversation(self.titles.get(current), session, r, session or r["app"])
+            label = capsule_label(title, label)
+            width = str(ACTIVE_WIDTH)
         for i in range(ROWS):
             name, detail = f"rex.row.{i}", f"rex.title.{i}"
             if i >= len(ids):
@@ -374,7 +388,7 @@ class Island:
             bid = ids[i]
             r = agents[bid]
             session = self.panes.get(bid, "…")
-            title = conversation(self.titles.get(bid), session, r)
+            title = shorten(conversation(self.titles.get(bid), session, r), 48)
             focused = bid == self.focus
             prefix = "当前   " if focused else ""
             header = f"{prefix}Session  {shorten(session, 19)}   ·   {describe(r, now)}"
@@ -389,8 +403,8 @@ class Island:
         font = "OpenMono Nerd:Bold:13.0" if current else "SF Pro:Semibold:12.0"
         if width is None:
             # Numeric endpoints allow SketchyBar to interpolate the capsule.
-            units = sum(2 if east_asian_width(c) in "WF" else 1 for c in label)
-            width = str((45 if current else 22) + 7 * units)
+            units = text_width(label)
+            width = str(22 + 7 * units)
         if groups:
             width = "39"
         fields["rex.agents"] = (
