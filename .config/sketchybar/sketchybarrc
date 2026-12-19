@@ -10,21 +10,12 @@ PLUGIN_DIR="$CONFIG_DIR/plugins" # Directory where all the plugin scripts are st
 FONT="SF Pro" # Needs to have Regular, Bold, Semibold, Heavy and Black variants
 PADDINGS=3    # All paddings use this value (icon, label, background)
 
-# aerospace setting
-AEROSPACE_FOCUSED_MONITOR_NO=$(aerospace list-workspaces --focused)
-AEROSPACE_LIST_OF_WINDOWS_IN_FOCUSED_MONITOR=$(aerospace list-windows --workspace $AEROSPACE_FOCUSED_MONITOR_NO | awk -F'|' '{gsub(/^ *| *$/, "", $2); print $2}')
-
-# Setting up and starting the helper process
-HELPER=git.felix.helper
-killall helper
-(cd $CONFIG_DIR/helper && make)
-$CONFIG_DIR/helper/helper $HELPER >/dev/null 2>&1 &
-
 # Unload the macOS on screen indicator overlay for volume change
 launchctl unload -F /System/Library/LaunchAgents/com.apple.OSDUIHelper.plist >/dev/null 2>&1 &
 
 # Setting up the general bar appearance of the bar
 bar=(
+  display=main
   height=45
   color=$BAR_COLOR
   border_width=2
@@ -77,13 +68,10 @@ sketchybar --default "${defaults[@]}"
 
 # Left
 source "$ITEM_DIR/apple.sh"
-# source "$ITEM_DIR/spaces.sh"
+source "$ITEM_DIR/media.sh"
+source "$ITEM_DIR/spaceman.sh"
 source "$ITEM_DIR/front_app.sh"
 #source "$ITEM_DIR/yabai.sh"
-source "$ITEM_DIR/media.sh"
-
-# Center
-# source "$ITEM_DIR/media.sh"
 
 # Right
 source "$ITEM_DIR/calendar.sh"
@@ -96,8 +84,7 @@ source "$ITEM_DIR/volume.sh"
 # source "$ITEM_DIR/svim.sh"
 
 source "$ITEM_DIR/memory.sh"
-source "$ITEM_DIR/cpu.sh"
-source "$ITEM_DIR/weather.sh"
+source "$ITEM_DIR/rex.sh"
 
 sketchybar --hotload on
 

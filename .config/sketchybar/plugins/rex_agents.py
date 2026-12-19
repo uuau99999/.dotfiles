@@ -1,0 +1,523 @@
+"""Bridge Rex status events to SketchyBar without reading terminal contents."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import shlex
+import socket
+import subprocess
+import sys
+from unicodedata import east_asian_width
+from collections import Counter
+from datetime import datetime
+from time import monotonic, time
+
+ROOT = Path.home() / "Library/Caches/sketchybar-rex"
+SOCK = str(ROOT / "events.sock")
+REX = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+BAR = "/opt/homebrew/bin/sketchybar"
+APPS = {"codex": "Codex", "claude": "Claude", "claude-code": "Claude",
+        "gemini": "Gemini", "opencode": "OpenCode", "grok": "Grok",
+        "cursor": "Cursor", "copilot": "Copilot", "pi": "Pi"}
+LOGOS = {"Codex": ":codex:", "Claude": ":claude:", "Gemini": ":gemini:",
+         "Cursor": ":cursor:", "Copilot": ":copilot:"}
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+ORDER = ["blocked", "error", "working", "done", "idle"]
+# Light accents keep dark capsule text readable on every agent.
+ACCENTS = {
+    "Codex": "0xffffffff",
+    "Claude": "0xffe88b63",
+    "Gemini": "0xff8ab4ff",
+    "Cursor": "0xffb8c5d6",
+    "Copilot": "0xffbd9aff",
+    "OpenCode": "0xff7edcca",
+    "Grok": "0xff93d8f5",
+    "Pi": "0xfff3a6cb",
+}
+COLORS = {"error": "0xffed8796", "done": "0xffa6da95", "idle": "0xff939ab7"}
+KINDS = {"permission": "待授权", "question": "待回答", "auth": "待登录"}
+SYMBOL = {"blocked": "!", "error": "×", "working": "◉", "done": "✓", "idle": "·"}
+ROWS = 7
+ROTATION_SECONDS = 3
+DONE_SECONDS = 3
+ACTIVE = ("working", "blocked")
+
+
+def idle_groups(agents):
+    counts = Counter(r["app"] for r in agents.values() if r["state"] != "error")
+    # SketchyBar lays out right items from right to left.
+    return [(app, counts[app]) for app in reversed(ACCENTS) if counts[app]]
+
+
+def display_record(record, now):
+    # Rex can retain the last done report indefinitely. Keep the original
+    # status for reconciliation so repeated scans cannot restart the toast.
+    if record["state"] == "done" and now - record["since"] >= DONE_SECONDS:
+        return dict(record, state="idle")
+    return record
+
+
+def accent(record):
+    return COLORS.get(record["state"], ACCENTS.get(record["app"], "0xff8aadf4"))
+
+
+def rex(*args):
+    return subprocess.check_output([REX, "--autostart=false", "--timeout", "2s", *args],
+                                   timeout=4, stderr=subprocess.DEVNULL, text=True)
+
+
+def click_script(bid):
+    # Bind the actual block when the row is drawn, before mouse events queue.
+    return "click_script=" + (shlex.join([sys.executable, __file__, "focus", bid]) if bid else ":")
+
+
+def focused_block():
+    # Rex's scripting dictionary identifies the last visible GUI session.
+    # whoami identifies the calling terminal instead.
+    try:
+        sid = subprocess.check_output([
+            "/usr/bin/osascript", "-e", 'if application "Rex" is running then tell application "Rex" to get id of current session'
+        ], text=True, timeout=1, stderr=subprocess.DEVNULL).strip().split("/")[-1]
+        if not sid.startswith("session:"):
+            return None
+        view = json.loads(rex("session", "inspect", sid, "--json"))
+        return next((w.get("focused_block_id") for w in view["windows"]
+                     if w["window_id"] == view["active_window_id"]), None)
+    except (subprocess.SubprocessError, KeyError, ValueError, OSError):
+        return None
+
+
+def focus_block(bid):
+    # Resolve placement at click time because tabs can move across sessions.
+    sid = json.loads(rex("session", "inspect", bid, "--json"))["session_id"]
+    block = json.loads(rex("block", "inspect", bid, "-s", sid, "--json"))["block"]
+    wid = block["window_id"]
+    subprocess.run(["/usr/bin/open", "-a", "Rex"], check=True, timeout=3)
+    clients = json.loads(rex("client", "ls", "--json"))["clients"]
+    app = next((c for c in clients if sid in c.get("session_ids", [])
+                and c.get("info", {}).get("kind") == "app"
+                and c["info"].get("platform") == "macos"), None)
+    if app:
+        rex("-C", app["client_id"], "do", "session.select",
+            "session_id=" + sid, "window_id=" + wid, "--json")
+    rex("block", "focus", "-s", sid, bid)
+
+
+def clean(value):
+    return " ".join((value or "").replace("\x00", "").split())
+
+
+def shorten(text, limit):
+    units = 0
+    for i, char in enumerate(text):
+        units += 2 if east_asian_width(char) in "WF" else 1
+        if units > limit:
+            return text[:i].rstrip() + "…"
+    return text
+
+
+def conversation(title, session, record):
+    # Codex rotates a braille prefix and appends the project to its OSC title.
+    title = re.sub(r"^[\u2800-\u28ff]\s*", "", clean(title))
+    if session and title.endswith(" | " + session):
+        title = title[:-(len(session) + 3)].rstrip()
+    if title.casefold() in ("", session.casefold(), record["app"].casefold()):
+        title = clean(record.get("title"))
+    return shorten(title, 48) or "暂无对话标题"
+
+
+def stamp(record):
+    try:
+        return datetime.fromisoformat(record["updated_at"].replace("Z", "+00:00")).timestamp()
+    except (ValueError, KeyError):
+        return time()
+
+
+def agent(records):
+    # One indicator per pane, even if it reports several subtasks.
+    choices = []
+    for r in records:
+        app = APPS.get((r.get("effective_app") or r.get("app") or "").lower())
+        if app:
+            state = r.get("state")
+            choices.append(dict(r, app=app, state=state if state in ORDER else "idle"))
+    if choices:
+        return min(choices, key=lambda r: (ORDER.index(r["state"]), stamp(r)))
+
+
+def describe(r, now):
+    seconds = max(0, int(now - r["since"]))
+    elapsed = f"{seconds // 60:02}:{seconds % 60:02}"
+    status = {"blocked": KINDS.get(r.get("kind"), "待处理"), "error": "出错",
+              "done": "完成", "idle": "空闲", "working": elapsed}[r["state"]]
+    percent = r.get("progress")
+    if r["state"] in ("working", "blocked") and isinstance(percent, int) and 0 <= percent <= 100:
+        if r["state"] == "working":
+            filled = percent // 20
+            status = "▪" * filled + "▫" * (5 - filled) + f" {percent}%"
+        else:
+            status += f" {percent}%"
+    return status
+
+
+class Island:
+    def __init__(self):
+        self.panes = {}
+        self.titles = {}
+        self.records = {}
+        self.agents = {}
+        self.progress = {}
+        self.last = {}
+        self.phase = None
+        self.hover = None
+        self.close_at = 0
+        self.offset = 0
+        self.order = []
+        self.focus = None
+        self.focus_at = 0
+        self.rotation = []
+        self.current = None
+        self.rotate_at = 0
+        self.connected = False
+        self.completion_until = 0
+
+    def refresh(self, block):
+        r = agent(self.records.get(block, {}).values())
+        if not r:
+            self.agents.pop(block, None)
+            self.titles.pop(block, None)
+            self.progress.pop(block, None)
+            return
+        old = self.agents.get(block, {})
+        same = all(old.get(k) == r.get(k) for k in ("state", "kind", "app", "id"))
+        r["since"] = old["since"] if same else stamp(r)
+        if not same:
+            self.progress.pop(block, None)
+        if r.get("progress") is None:
+            r["progress"] = self.progress.get(block)
+        self.agents[block] = r
+        # A one-shot acknowledgement never enters the round-robin list.
+        # Some agents report idle directly, others send done followed by idle.
+        if r["state"] in ACTIVE or r["state"] == "error":
+            self.completion_until = 0
+        elif (old.get("state") in ACTIVE and r["state"] in ("done", "idle")
+              and not any(a["state"] in ACTIVE for a in self.agents.values())):
+            self.completion_until = monotonic() + DONE_SECONDS
+
+    def scan(self):
+        panes = {}
+        for session in json.loads(rex("ls", "--json"))["sessions"]:
+            blocks = json.loads(rex("block", "ls", "-s", session["session_id"], "--json"))
+            for b in blocks["blocks"]:
+                if "terminal" not in b["flavor"]:
+                    continue
+                bid = b["block_id"]
+                panes[bid] = clean(session.get("label")) or session["session_id"][-8:]
+                try:
+                    rows = json.loads(rex("block", "call", "program_status", "-s", bid, "-b", bid))
+                except subprocess.CalledProcessError:
+                    continue
+                self.records[bid] = {r.get("id", ""): r for r in rows["records"]}
+                self.refresh(bid)
+                if bid in self.agents:
+                    try:
+                        title = json.loads(rex("block", "call", "title", "-s", bid, "-b", bid))
+                        self.titles[bid] = title.get("title")
+                    except subprocess.CalledProcessError:
+                        pass
+        for bid in self.records.keys() - panes.keys():
+            del self.records[bid]
+            self.refresh(bid)
+        self.panes = panes
+        self.connected = True
+
+    def event(self, message):
+        event = message.get("payload", {}).get("event", {})
+        payload = event.get("payload") or {}
+        name, bid = payload.get("name"), payload.get("block_id")
+        if name == "title_changed" and bid in self.agents:
+            self.titles[bid] = payload["payload"].get("title")
+            return
+        if not bid or name not in ("program_status_changed", "program_status_removed", "progress_report"):
+            return
+        data = payload["payload"]
+        was_agent = bid in self.agents
+        records = self.records.setdefault(bid, {})
+        if name == "program_status_changed":
+            records[data.get("id", "")] = data["record"]
+        elif name == "program_status_removed":
+            for key in data["ids"]:
+                records.pop(key, None)
+        elif bid in self.agents:
+            self.progress[bid] = data.get("progress") if data["state"] == "set" else None
+        self.refresh(bid)
+        return bid not in self.panes or (not was_agent and bid in self.agents)
+
+    def mouse(self, msg):
+        sender, name, delta = msg
+        if sender == "mouse.entered":
+            if not self.hover:
+                self.focus_at = 0
+            self.hover = name
+            self.close_at = 0
+        elif sender == "mouse.exited" and self.hover == name:
+            self.close_at = monotonic() + 0.35
+        elif sender == "mouse.scrolled" and self.agents:
+            self.offset = (self.offset + (1 if int(delta or 0) < 0 else -1)) % len(self.agents)
+        elif sender == "mouse.clicked":
+            self.hover = None
+            self.offset = self.close_at = 0
+            if name in self.agents:
+                focus_block(name)
+        elif sender == "forced":
+            self.last.clear()
+            self.hover = None
+            self.offset = self.close_at = 0
+
+    def rotate(self, eligible, tick):
+        # Keep round-robin order independent of popup sorting and scrolling.
+        old_count = len(self.rotation)
+        self.rotation = [b for b in self.rotation if b in eligible]
+        self.rotation.extend(b for b in eligible if b not in self.rotation)
+        if not self.rotation:
+            self.current = None
+        elif self.current not in self.rotation or old_count < 2:
+            self.current = self.rotation[0]
+            self.rotate_at = tick + ROTATION_SECONDS
+        elif tick >= self.rotate_at:
+            index = (self.rotation.index(self.current) + 1) % len(self.rotation)
+            self.current = self.rotation[index]
+            self.rotate_at = tick + ROTATION_SECONDS
+        return self.current
+
+    def draw(self):
+        now, tick = time(), monotonic()
+        if self.close_at and tick >= self.close_at:
+            self.hover = None
+            self.close_at = self.offset = 0
+        if self.hover and tick >= self.focus_at:
+            self.focus = focused_block()
+            self.focus_at = tick + 0.75
+        agents = {bid: display_record(r, now) for bid, r in self.agents.items()}
+        ids = sorted(agents, key=lambda b: (ORDER.index(agents[b]["state"]), agents[b]["since"], b))
+        eligible = [b for b in ids if agents[b]["state"] in ACTIVE]
+        current = self.rotate(eligible, tick)
+        # Preserve the order the user saw while moving into the popup.
+        if self.hover:
+            ids = ([b for b in self.order if b in self.agents]
+                   + [b for b in ids if b not in self.order])
+        self.order = ids
+        self.offset %= max(len(ids), 1)
+        ids = ids[self.offset:] + ids[:self.offset]
+        fields = {}
+        color, icon, label = COLORS["idle"], ":terminal:", "Rex" if self.connected else "离线"
+        phase = "empty" if self.connected else "offline"
+        width = None
+        completing = current is None and tick < self.completion_until
+        groups = idle_groups(agents) if ids and current is None and not completing else []
+        if completing:
+            phase, label, color = "done", "✓  完成", COLORS["done"]
+        elif groups:
+            phase, label, color = "resting", "idle", "0x00363b52"
+        elif ids and current is None:
+            phase, label, color = "error", "出错", COLORS["error"]
+        for index in range(len(ACCENTS)):
+            name = f"rex.idle.{index}"
+            if index >= len(groups):
+                fields[name] = ("drawing=off",)
+                continue
+            app, count = groups[index]
+            logo = LOGOS.get(app)
+            face = "sketchybar-app-font:Regular:15.0" if logo else "SF Pro:Bold:11.0"
+            fields[name] = ("drawing=on", "icon.font=" + face,
+                            "label.padding_right=" + ("12" if index == 0 else "3"),
+                            "icon=" + (logo or {"OpenCode": "OC"}.get(app, app)),
+                            "icon.color=" + ACCENTS[app], f"label={count}")
+        fields["rex.summary"] = ("background.drawing=" + ("on" if groups else "off"),)
+        if current:
+            r = agents[current]
+            state = r["state"]
+            phase = state
+            color = accent(r)
+            icon = LOGOS.get(r["app"], ":terminal:")
+            # Keep the logo stationary. Every frame and digit shares one
+            # advance width in the OpenMono Nerd label.
+            marker = SYMBOL[state]
+            if state == "working":
+                marker = SPINNER[int(now * 4) % len(SPINNER)]
+            elif state == "blocked" and int(now) % 2:
+                color = "0xffeed49f"  # Alternate between the agent accent and amber.
+            label = describe(r, now) if state == "working" else marker + " " + describe(r, now)
+            if len(self.rotation) > 1:
+                position = self.rotation.index(current) + 1
+                label += f"  {position}/{len(self.rotation)}"
+            if state == "working":
+                # SketchyBar measures ink bounds, even with a monospaced font.
+                # Anchor the text first and reserve the widest spinner frame.
+                label += " " + marker
+                width = str(100 + 8 * (len(label) - 7))
+        for i in range(ROWS):
+            name, detail = f"rex.row.{i}", f"rex.title.{i}"
+            if i >= len(ids):
+                fields[name] = fields[detail] = ("drawing=off", click_script(None))
+                continue
+            bid = ids[i]
+            r = agents[bid]
+            session = self.panes.get(bid, "…")
+            title = conversation(self.titles.get(bid), session, r)
+            focused = bid == self.focus
+            prefix = "当前   " if focused else ""
+            header = f"{prefix}Session  {shorten(session, 19)}   ·   {describe(r, now)}"
+            logo = LOGOS.get(r["app"])
+            face = "sketchybar-app-font:Regular:16.0" if logo else "SF Pro:Bold:12.0"
+            common = ("drawing=on", click_script(bid), "background.drawing=on",
+                      "background.color=0xff363b52" if focused else "background.color=0x001e1e2e")
+            fields[name] = (*common, "icon.font=" + face, "icon=" + (logo or r["app"]),
+                            "icon.color=" + ACCENTS.get(r["app"], accent(r)),
+                            "label.color=" + accent(r), "label=" + header)
+            fields[detail] = (*common, "label.color=0xffcad3f5", "label=" + title)
+        font = "OpenMono Nerd:Bold:13.0" if width else "SF Pro:Semibold:12.0"
+        if width is None:
+            # Numeric endpoints allow SketchyBar to interpolate the capsule.
+            units = sum(2 if east_asian_width(c) in "WF" else 1 for c in label)
+            width = str((45 if current else 22) + 7 * units)
+        if groups:
+            width = "39"
+        fields["rex.agents"] = (
+            click_script(current), "padding_left=" + ("0" if groups else "6"),
+            "icon.drawing=" + ("on" if current else "off"),
+            "label.padding_left=" + ("6" if groups else "2" if current else "11"),
+            "width=" + width, "align=left", "label.font=" + font,
+            "icon=" + icon, "label=" + label, "background.color=" + color,
+            "icon.color=0xff1e1e2e", "label.color=0xff939ab7" if groups else "label.color=0xff1e1e2e",
+            "popup.drawing=" + ("on" if self.hover and ids else "off"))
+        self.apply(fields, phase)
+
+    def apply(self, fields, phase):
+        # Do not resubmit animated properties on timer, hover or spinner ticks.
+        immediate, transition, pulse = [], [], []
+        for name, values in fields.items():
+            old = dict(v.split("=", 1) for v in self.last.get(name, ()))
+            for value in values:
+                key, target = value.split("=", 1)
+                if old.get(key) == target:
+                    continue
+                batch = immediate
+                if key in old and key in ("width", "background.color", "icon.color"):
+                    batch = transition
+                    if name == "rex.agents" and key == "background.color" and self.phase == phase == "blocked":
+                        batch = pulse
+                batch.extend(["--set", name, value])
+        if self.last and self.phase != phase and phase != "resting":
+            # Fade the new text in once. Keep the app logo at full opacity.
+            immediate.extend(["--set", "rex.agents", "label.color=0x401e1e2e"])
+            transition.extend(["--set", "rex.agents", "label.color=0xff1e1e2e"])
+        args = [BAR, *immediate]
+        if transition:
+            args.extend(["--animate", "sin", "14", *transition])
+        if pulse:
+            args.extend(["--animate", "sin", "50", *pulse])
+        if len(args) > 1:
+            subprocess.run(args, timeout=2, check=True)
+            self.last = fields
+            self.phase = phase
+
+
+def serve():
+    lock = (ROOT / "lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    Path(SOCK).unlink(missing_ok=True)
+    control = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    control.bind(SOCK)
+    sel = selectors.DefaultSelector()
+    sel.register(control, selectors.EVENT_READ)
+    ui = Island()
+    stream = None
+    retry = scan_at = check_at = 0
+    try:
+        while True:
+            now = monotonic()
+            if now >= check_at:
+                item = json.loads(subprocess.check_output([BAR, "--query", "rex.agents"], timeout=3))
+                if __file__ not in item["scripting"]["script"]:
+                    return
+                check_at = now + 10
+            if stream is None and now >= retry and Path(REX).exists():
+                stream = subprocess.Popen([REX, "--autostart=false", "events", "--all", "--json"],
+                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                sel.register(stream.stdout, selectors.EVENT_READ)
+                buf = b""
+                scan_at = 0
+            if stream and now >= scan_at:
+                try:
+                    ui.scan()
+                    scan_at = now + 60
+                except (subprocess.SubprocessError, ValueError):
+                    scan_at = now + 5
+            for key, _ in sel.select(0.25):
+                if key.fileobj is control:
+                    try:
+                        ui.mouse(json.loads(control.recv(1024)))
+                    except (subprocess.SubprocessError, ValueError, KeyError) as exc:
+                        print(f"Rex selection failed: {exc}", file=sys.stderr, flush=True)
+                        scan_at = 0
+                    continue
+                chunk = os.read(stream.stdout.fileno(), 65536)
+                if not chunk:
+                    sel.unregister(stream.stdout)
+                    stream.wait(timeout=2)
+                    stream = None
+                    last, phase = ui.last, ui.phase
+                    ui = Island()
+                    ui.last, ui.phase = last, phase
+                    retry = monotonic() + 5
+                    continue
+                lines = (buf + chunk).split(b"\n")
+                buf = lines.pop()
+                for line in lines:
+                    msg = json.loads(line)
+                    if msg.get("type") not in ("session_event", "session_created", "session_removed"):
+                        continue
+                    event = msg.get("payload", {}).get("event", {})
+                    if event.get("type") == "block_event":
+                        if ui.event(msg):
+                            scan_at = min(scan_at, monotonic() + 0.5)
+                    elif msg.get("type") in ("session_created", "session_removed") or event.get("type") in (
+                            "block_created", "block_removed", "window_removed", "session_renamed"):
+                        scan_at = min(scan_at, monotonic() + 0.5)
+            ui.draw()
+    finally:
+        if stream:
+            stream.terminate()
+            stream.wait(timeout=2)
+        control.close()
+        Path(SOCK).unlink(missing_ok=True)
+
+
+def main():
+    ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if sys.argv[1:] == ["listen"]:
+        serve()
+        return
+    sender = os.getenv("SENDER", "forced")
+    msg = [sender, os.getenv("NAME"), os.getenv("SCROLL_DELTA")]
+    if len(sys.argv) == 3 and sys.argv[1] == "focus":
+        msg = ["mouse.clicked", sys.argv[2], None]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+        try:
+            client.sendto(json.dumps(msg).encode(), SOCK)
+            return
+        except (FileNotFoundError, ConnectionRefusedError):
+            pass
+    with (ROOT / "listener.log").open("w") as log:
+        subprocess.Popen([sys.executable, __file__, "listen"], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,243 @@
 #!/usr/bin/env bash
+#
+# Pick a Git repository from ~/.tmux-repo and focus or create its session.
+# --rex-sessions picks an existing Rex session by ID.
+# Default mode talks to tmux. Pass --rex, or run inside a Rex terminal
+# (REX_BLOCK is set), to talk to Rex instead.
+
+rex_mode=0
+sessions_only=0
+if [[ "${1:-}" == "--rex-sessions" ]]; then
+  rex_mode=1
+  sessions_only=1
+  shift
+elif [[ "${1:-}" == "--rex" ]]; then
+  rex_mode=1
+  shift
+elif [[ -n "${REX_BLOCK:-}" ]]; then
+  rex_mode=1
+fi
+
+if [[ "$rex_mode" -eq 1 ]]; then
+  set -euo pipefail
+
+  pause_and_fail() {
+    local message="$1"
+    local code="${2:-1}"
+    printf '%s\n' "$message" >&2
+    printf '\nPress any key to close...\n' >&2
+    if [[ -t 0 ]]; then
+      IFS= read -r -n 1 -s _ || true
+    else
+      sleep 3
+    fi
+    exit "$code"
+  }
+
+  append_path() {
+    local dir="$1"
+    [[ -n "$dir" && -d "$dir" ]] || return 0
+    case ":$PATH:" in
+      *":$dir:"*) ;;
+      *) PATH="${PATH:+$PATH:}$dir" ;;
+    esac
+  }
+
+  # Floating layers start a non-interactive command, so PATH can miss the
+  # tools this script needs. Keep Rex's injected rex first, then add the
+  # usual Nix / Homebrew locations.
+  setup_rex_path() {
+    local user_name="${USER:-}"
+    if [[ -z "$user_name" ]]; then
+      user_name="$(id -un 2>/dev/null || true)"
+    fi
+    append_path "$HOME/.nix-profile/bin"
+    if [[ -n "$user_name" ]]; then
+      append_path "/etc/profiles/per-user/${user_name}/bin"
+    fi
+    append_path "/run/current-system/sw/bin"
+    append_path "/opt/homebrew/bin"
+    append_path "/usr/local/bin"
+    append_path "$HOME/.local/bin"
+    append_path "/usr/bin"
+    append_path "/bin"
+    if [[ -n "${REX_BIN_DIR:-}" && -d "$REX_BIN_DIR" ]]; then
+      PATH="$REX_BIN_DIR:$PATH"
+    fi
+    export PATH
+  }
+
+  trim() {
+    local value="$1"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    printf '%s\n' "$value"
+  }
+
+  expand_path() {
+    local path="$1"
+    case "$path" in
+      "~") printf '%s\n' "$HOME" ;;
+      # Literal "~/" prefix from ~/.tmux-repo, not a shell expansion.
+      "~/"*) printf '%s/%s\n' "$HOME" "${path#"~/"}" ;;
+      "\$HOME") printf '%s\n' "$HOME" ;;
+      "\$HOME/"*) printf '%s/%s\n' "$HOME" "${path#"\$HOME/"}" ;;
+      *) printf '%s\n' "$path" ;;
+    esac
+  }
+
+  list_sessions_json() {
+    local output
+    if output="$(rex ls --json)"; then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    if output="$(rex session ls --json)"; then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    return 1
+  }
+
+  find_session_id() {
+    local json="$1"
+    local label="$2"
+    jq -r --arg label "$label" '
+      (.sessions // [])
+      | map(select((.label // "") == $label))
+      | .[0].session_id // empty
+    ' <<<"$json"
+  }
+
+  pick_app_client() {
+    local json="$1"
+    jq -r '
+      (.clients // [])
+      | map(select(
+          ((.info.kind // .kind // "") == "app")
+          and ((.connection_state // "") != "lost")
+        ))
+      | .[-1].client_id // empty
+    ' <<<"$json"
+  }
+
+  setup_rex_path
+
+  for dep in fzf jq rex; do
+    if ! command -v "$dep" >/dev/null 2>&1; then
+      pause_and_fail "tmux-sessionizer: '$dep' not found in PATH" 127
+    fi
+  done
+
+  if [[ "$sessions_only" -eq 1 ]]; then
+    if ! sessions_json="$(list_sessions_json)"; then
+      pause_and_fail "tmux-sessionizer: could not list Rex sessions"
+    fi
+    candidates="$(jq -r '.sessions[] | [.session_id, (.label // .session_id)] | @tsv' <<<"$sessions_json")"
+    [[ -n "$candidates" ]] || exit 0
+    selected="$(printf '%s\n' "$candidates" | fzf \
+      --delimiter=$'\t' --with-nth=2.. --prompt='rex sessions> ' \
+      --preview 'env -u REX_BLOCK rex capture -s {1} --trim | tail -n 80' --preview-window=right:60%)" || exit 0
+    [[ -n "$selected" ]] || exit 0
+    session_id="${selected%%$'\t'*}"
+    label="${selected#*$'\t'}"
+  else
+    repo_file="${HOME}/.tmux-repo"
+    if [[ ! -f "$repo_file" ]]; then
+      pause_and_fail "tmux-sessionizer: $repo_file file not found"
+    fi
+
+    roots=()
+    while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
+      line="$(trim "$raw_line")"
+      [[ -z "$line" || "$line" == \#* ]] && continue
+      path="$(expand_path "$line")"
+      if [[ -d "$path" ]]; then
+        roots+=("$path")
+      fi
+    done <"$repo_file"
+
+    if [[ ${#roots[@]} -eq 0 ]]; then
+      pause_and_fail "tmux-sessionizer: no existing directories listed in $repo_file"
+    fi
+
+    repos=()
+    while IFS= read -r repo; do
+      [[ -n "$repo" ]] && repos+=("$repo")
+    done < <(
+      find "${roots[@]}" \
+        -mindepth 0 \
+        -maxdepth 2 \
+        -type d \
+        -exec test -e '{}/.git' ';' \
+        -prune \
+        -print 2>/dev/null | sort -u
+    )
+
+    if [[ ${#repos[@]} -eq 0 ]]; then
+      pause_and_fail "tmux-sessionizer: no Git directories found"
+    fi
+
+    preview_script="${HOME}/.config/tmux/tmux-preview"
+    selected="$(
+      printf '%s\n' "${repos[@]}" |
+        fzf --prompt='rex session> ' --preview "$preview_script {}"
+    )" || exit 0
+
+    [[ -n "$selected" ]] || exit 0
+
+    if [[ ! -d "$selected" ]]; then
+      pause_and_fail "tmux-sessionizer: $selected not found"
+    fi
+
+    if [[ "$selected" != /* ]]; then
+      selected="$(cd "$selected" && pwd)"
+    fi
+
+    label="$(basename "$selected")"
+    if ! sessions_json="$(list_sessions_json)"; then
+      pause_and_fail "tmux-sessionizer: could not list Rex sessions (rex ls --json / rex session ls --json)"
+    fi
+    session_id="$(find_session_id "$sessions_json" "$label")"
+
+    if [[ -z "$session_id" ]]; then
+      if ! create_json="$(rex new "$label" --cwd "$selected" --json)"; then
+        pause_and_fail "tmux-sessionizer: rex new failed for '$label'"
+      fi
+      session_id="$(jq -r '.session_id // empty' <<<"$create_json")"
+      if [[ -z "$session_id" ]]; then
+        if ! sessions_json="$(list_sessions_json)"; then
+          pause_and_fail "tmux-sessionizer: created session '$label' but could not list sessions"
+        fi
+        session_id="$(find_session_id "$sessions_json" "$label")"
+      fi
+      if [[ -z "$session_id" ]]; then
+        pause_and_fail "tmux-sessionizer: created session '$label' but could not read its id
+${create_json}"
+      fi
+    fi
+  fi
+
+  client_id="${REX_CLIENT:-}"
+  if [[ -z "$client_id" ]]; then
+    if ! clients_json="$(rex client ls --json)"; then
+      pause_and_fail "tmux-sessionizer: rex client ls --json failed"
+    fi
+    client_id="$(pick_app_client "$clients_json")"
+  fi
+  if [[ -z "$client_id" ]]; then
+    pause_and_fail "tmux-sessionizer: no Rex app client found. Open Rex and retry."
+  fi
+
+  if ! select_output="$(rex -C "$client_id" "do" session.select session_id="$session_id" 2>&1)"; then
+    pause_and_fail "tmux-sessionizer: could not switch to session '$label'
+${select_output}
+
+Enable Remote Control in Rex Settings > General, then retry."
+  fi
+
+  exit 0
+fi
 
 if [[ ! -f ~/.tmux-repo ]]; then
   echo "~/.tmux-repo file not found"

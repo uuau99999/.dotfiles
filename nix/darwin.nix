@@ -44,7 +44,8 @@ in
     # "hammerspoon"
     "kitty"
     "wezterm"
-    # "nikitabobko/tap/aerospace"  # disabled: poor experience
+    # Official Homebrew Cask token. Bare "spaceman" is a different app.
+    "anomaly-spaceman"
     "ghostty"
   ];
 
@@ -53,6 +54,8 @@ in
     "sqlite3"
     # "koekeishiya/formulae/yabai"
     "FelixKratz/formulae/sketchybar"
+    "nowplaying-cli"
+    "media-control"
     "qu8n/tap/mddog"
     # "uv"
     # "pipx"
