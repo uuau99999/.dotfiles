@@ -137,6 +137,15 @@ in
 
     '';
     envExtra = ''
+      # Deduplicate inherited fpath/FPATH before /etc/zshrc runs compinit.
+      # A duplicated fpath changes compinit's completion-file count, making it
+      # consider ~/.zcompdump stale and regenerate it on every shell startup.
+      typeset -U path cdpath fpath manpath
+
+      # Homebrew zsh completions (no longer inherited via exported FPATH).
+      [[ -d /opt/homebrew/share/zsh/site-functions ]] && \
+        fpath=(/opt/homebrew/share/zsh/site-functions $fpath)
+
       # fnm: ensure node/npm available in non-interactive shells (e.g. OpenClaw, scripts)
       __dotfiles_eval_fnm_env() {
         if [[ -n "''${CODEX_SANDBOX:-}" || -n "''${CODEX_CI:-}" ]]; then
