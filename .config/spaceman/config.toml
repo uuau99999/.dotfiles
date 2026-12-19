@@ -92,3 +92,43 @@ option_click_keep_visible = true
 # Layout shortcuts that do not collide with Hammerspoon or Rex.
 "alt+ctrl+f" = "fullscreen"
 "alt+ctrl+shift+f" = "float"
+
+[[workspaces]]
+workspace = 1
+monitor = "main"
+
+[[workspaces]]
+workspace = 2
+monitor = "main"
+
+[[workspaces]]
+workspace = 3
+monitor = "main"
+
+[[workspaces]]
+workspace = 4
+monitor = "main"
+
+[[workspaces]]
+workspace = 5
+monitor = "main"
+
+[[workspaces]]
+workspace = 6
+monitor = "main"
+
+[[workspaces]]
+workspace = 7
+monitor = "main"
+
+[[workspaces]]
+workspace = 8
+monitor = "main"
+
+[[workspaces]]
+workspace = 9
+monitor = "main"
+
+[[workspaces]]
+workspace = 10
+monitor = "main"

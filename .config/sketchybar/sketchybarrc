@@ -21,6 +21,7 @@ launchctl unload -F /System/Library/LaunchAgents/com.apple.OSDUIHelper.plist >/d
 
 # Setting up the general bar appearance of the bar
 bar=(
+  display=main
   height=45
   color=$BAR_COLOR
   border_width=2
@@ -73,6 +74,7 @@ sketchybar --default "${defaults[@]}"
 
 # Left
 source "$ITEM_DIR/apple.sh"
+source "$ITEM_DIR/spaceman.sh"
 source "$ITEM_DIR/front_app.sh"
 #source "$ITEM_DIR/yabai.sh"
 source "$ITEM_DIR/media.sh"

@@ -181,7 +181,8 @@ cd ~/.dotfiles && stow .
 - Spaceman uses explicit bindings only (`defaults = false`). Plain `alt+letter` chords are omitted because Rex and herdr use them. Directional focus is `alt+ctrl+h/j/k/l`. `alt+shift+h/j/k/l` still move tiles
 - Layout shortcuts: `alt+ctrl+f` fullscreen layout, `alt+ctrl+shift+f` float/retile
 - Explicit numbered workspace shortcuts remain `alt+1`…`alt+0` / `alt+shift+1`…`alt+shift+0`; `alt+tab` is back-and-forth
-- Spotify and QQ Music float via `[[rules]]`. SketchyBar does not display Spaceman workspaces
+- Spotify and QQ Music float via `[[rules]]`. Keep workspaces 1–10 assigned to `main` with `per_display_workspaces = false`. Update both the template and existing writable config when changing routing
+- SketchyBar uses `display=main`. Source `items/spaceman.sh` after the Apple item. `plugins/spaceman.py` polls `spaceman ctl debug` once per second and on events, supplements live windows with bound slots and floating entries from Spaceman’s `workspace-state.json` (0.3.11 omits parked tiles from debug), selects the main display by ID, and caches state in `~/Library/Caches/sketchybar-spaceman`. Use ordinary items, independent of macOS Spaces. Verify with `sketchybar --query spaceman.1` and `spaceman workspaces list`
 - Validate: `spaceman config-check "$HOME/Library/Application Support/Spaceman/config.toml"`
 
 ### Shell aliases (from `zsh.nix`)

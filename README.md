@@ -145,6 +145,12 @@ Spaceman uses explicit bindings only (`defaults = false`). Named workspaces `A`â
 | `alt+/` | Flip the root split axis |
 | `alt+-` / `alt+=` | Shrink or grow the focused tile |
 
+### SketchyBar workspaces
+
+SketchyBar runs on the main display. Each numbered item shows one icon per tiled or floating window. The current workspace stays highlighted even when empty. Click a number to switch. The label `0` selects workspace 10. Rex uses the terminal glyph and Codex uses the OpenAI glyph.
+
+Spaceman assigns all ten workspaces to `main` with `per_display_workspaces = false`. Existing writable configs need a one-time update for this routing. Run `spaceman config set per_display_workspaces false` followed by `for i in {1..10}; do spaceman workspaces assign "$i" main; done` in zsh. Check with `spaceman workspaces list`. After rebuilding, run `sketchybar --reload`.
+
 ### Hammerspoon app launchers
 
 | Keys | App |
