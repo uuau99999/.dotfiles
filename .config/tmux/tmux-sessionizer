@@ -162,7 +162,7 @@ if [[ "$rex_mode" -eq 1 ]]; then
   preview_script="${HOME}/.config/tmux/tmux-preview"
   selected="$(
     printf '%s\n' "${repos[@]}" |
-      fzf --prompt='rex session> ' --preview "$preview_script {q}"
+      fzf --prompt='rex session> ' --preview "$preview_script {}"
   )" || exit 0
 
   [[ -n "$selected" ]] || exit 0
