@@ -20,7 +20,8 @@ REX = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 BAR = "/opt/homebrew/bin/sketchybar"
 APPS = {"codex": "Codex", "claude": "Claude", "claude-code": "Claude",
         "gemini": "Gemini", "opencode": "OpenCode", "grok": "Grok",
-        "cursor": "Cursor", "copilot": "Copilot", "pi": "Pi"}
+        "cursor": "Cursor", "cursor-agent": "Cursor", "grok-build": "Grok",
+        "copilot": "Copilot", "pi": "Pi"}
 LOGOS = {"Codex": ":codex:", "Claude": ":claude:", "Gemini": ":gemini:",
          "Cursor": ":cursor:", "Copilot": ":copilot:"}
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
@@ -41,7 +42,7 @@ KINDS = {"permission": "待授权", "question": "待回答", "auth": "待登录"
 SYMBOL = {"blocked": "!", "error": "×", "working": "◉", "done": "✓", "idle": "·"}
 ROWS = 7
 ROTATION_SECONDS = 3
-ACTIVE_WIDTH = 320  # Points, including logo and horizontal padding.
+ACTIVE_WIDTH = 420  # Points, including logo and horizontal padding.
 LABEL_WIDTH = ACTIVE_WIDTH - 54  # Logo, padding and widest spinner ink bounds.
 CELL_WIDTH = 7.8  # OpenMono Nerd at 13pt
 DONE_SECONDS = 3
@@ -151,13 +152,21 @@ def conversation(title, session, record, fallback="暂无对话标题"):
     return title or fallback
 
 
-def capsule_label(title, status):
-    # Size the title and its suffix with the same metrics as the status.
+def capsule_label(title, status, activity=""):
+    # Keep the title and message together, with the timer anchored on the right.
     available = LABEL_WIDTH - text_width(status, CELL_WIDTH, 13)
-    fitted = shorten(title, max(3 * CELL_WIDTH, available - CELL_WIDTH), CELL_WIDTH, 13)
+    budget = available - CELL_WIDTH
+    if activity and activity != title:
+        separator = " · "
+        room = budget - text_width(separator, CELL_WIDTH, 13)
+        reserve = min(room * 0.4, text_width(title, CELL_WIDTH, 13))
+        message = shorten(activity, room - reserve, CELL_WIDTH, 13)
+        fitted = shorten(title, room - text_width(message, CELL_WIDTH, 13), CELL_WIDTH, 13)
+        fitted += separator + message
+    else:
+        fitted = shorten(title, budget, CELL_WIDTH, 13)
     spare = available - text_width(fitted, CELL_WIDTH, 13)
-    gap = 1 if fitted != title else max(1, int(spare / CELL_WIDTH))
-    return fitted + " " * gap + status
+    return fitted + " " * max(1, int(spare / CELL_WIDTH)) + status
 
 
 def stamp(record):
@@ -198,6 +207,8 @@ class Island:
     def __init__(self):
         self.panes = {}
         self.titles = {}
+        self.activities = {}
+        self.last_messages = {}
         self.records = {}
         self.agents = {}
         self.progress = {}
@@ -217,12 +228,18 @@ class Island:
 
     def refresh(self, block):
         r = agent(self.records.get(block, {}).values())
+        old = self.agents.get(block, {})
+        if not r or r["state"] not in ACTIVE or old.get("app") != r["app"] or old.get("owner") != r.get("owner"):
+            self.activities.pop(block, None)
+            self.last_messages.pop(block, None)
+        if (r and r["state"] == "working" and block not in self.activities
+                and clean(r.get("msg")) and r.get("msg") != old.get("msg")):
+            self.last_messages[block] = clean(r["msg"])
         if not r:
             self.agents.pop(block, None)
             self.titles.pop(block, None)
             self.progress.pop(block, None)
             return
-        old = self.agents.get(block, {})
         same = all(old.get(k) == r.get(k) for k in ("state", "kind", "app", "id"))
         r["since"] = old["since"] if same else stamp(r)
         if not same:
@@ -287,6 +304,29 @@ class Island:
         self.refresh(bid)
         return bid not in self.panes or (not was_agent and bid in self.agents)
 
+    def activity(self, msg):
+        bid = msg["block"]
+        agent = self.agents.get(bid)
+        if not agent or agent["app"] != msg["app"] or agent["state"] not in ACTIVE:
+            return
+        previous = self.activities.get(bid)
+        if msg["event"] == "Stop":
+            if previous and previous["session"] == msg["session"]:
+                self.activities.pop(bid)
+            return
+        if msg["event"] == "PostToolUse" and previous and (
+                previous["session"] != msg["session"] or previous["call"] != msg["call"]):
+            return
+        # Keep the last public update between tool calls until Rex ends this task.
+        if clean(msg.get("activity")):
+            self.last_messages[bid] = clean(msg["activity"])
+            self.activities[bid] = msg
+
+    def activity_text(self, bid, record):
+        if record["state"] not in ACTIVE:
+            return ""
+        return self.last_messages.get(bid, "")
+
     def mouse(self, msg):
         sender, name, delta = msg
         if sender == "mouse.entered":
@@ -346,7 +386,6 @@ class Island:
         fields = {}
         color, icon, label = COLORS["idle"], ":terminal:", "Rex" if self.connected else "离线"
         phase = "empty" if self.connected else "offline"
-        width = None
         completing = current is None and tick < self.completion_until
         groups = idle_groups(agents) if ids and current is None and not completing else []
         if completing:
@@ -392,8 +431,7 @@ class Island:
                 label += " " + marker
             session = self.panes.get(current, "")
             title = conversation(self.titles.get(current), session, r, session or r["app"])
-            label = capsule_label(title, label)
-            width = str(ACTIVE_WIDTH)
+            label = capsule_label(title, label, self.activity_text(current, r))
         for i in range(ROWS):
             name, detail = f"rex.row.{i}", f"rex.title.{i}"
             if i >= len(ids):
@@ -403,6 +441,9 @@ class Island:
             r = agents[bid]
             session = self.panes.get(bid, "…")
             title = shorten(conversation(self.titles.get(bid), session, r), 48)
+            activity = self.activity_text(bid, r)
+            if activity and activity != title:
+                title = shorten(title, 24) + " · " + shorten(activity, 21)
             focused = bid == self.focus
             prefix = "当前   " if focused else ""
             header = f"{prefix}Session  {shorten(session, 19)}   ·   {describe(r, now)}"
@@ -415,12 +456,7 @@ class Island:
                             "label.color=" + accent(r), "label=" + header)
             fields[detail] = (*common, "label.color=0xffcad3f5", "label=" + title)
         font = "OpenMono Nerd:Bold:13.0" if current else "SF Pro:Semibold:12.0"
-        if width is None:
-            # Numeric endpoints allow SketchyBar to interpolate the capsule.
-            units = text_width(label)
-            width = str(22 + 7 * units)
-        if groups:
-            width = "39"
+        width = str(ACTIVE_WIDTH) if current else "39" if groups else str(22 + 7 * text_width(label))
         ink = foreground(color)
         fields["rex.agents"] = (
             click_script(current), "padding_left=" + ("0" if groups else "6"),
@@ -497,7 +533,11 @@ def serve():
             for key, _ in sel.select(0.25):
                 if key.fileobj is control:
                     try:
-                        ui.mouse(json.loads(control.recv(1024)))
+                        packet = json.loads(control.recv(4096))
+                        if isinstance(packet, dict):
+                            ui.activity(packet)
+                        else:
+                            ui.mouse(packet)
                     except (subprocess.SubprocessError, ValueError, KeyError) as exc:
                         print(f"Rex selection failed: {exc}", file=sys.stderr, flush=True)
                         scan_at = 0

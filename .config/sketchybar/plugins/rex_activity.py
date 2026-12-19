@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Send a short, local assistant progress update to the existing SketchyBar Rex listener."""
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import sys
+
+SOCK = str(Path.home() / "Library/Caches/sketchybar-rex/events.sock")
+EVENTS = ("PreToolUse", "PostToolUse", "Stop")
+
+
+# Never register permission or private thought hooks.
+CURSOR = ("afterAgentResponse", "stop")
+CLIENTS = {"Codex": ".codex/hooks.json", "Claude": ".claude/settings.json",
+           "Grok": ".grok/hooks/rex-activity.json", "Cursor": ".cursor/hooks.json"}
+
+
+def excerpt(text):
+    """Return one short public sentence, never a code block or a tool payload."""
+    if not isinstance(text, str):
+        return ""
+    text = text[:2048].split("```", 1)[0]
+    for line in text.splitlines():
+        line = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", line)
+        line = " ".join(line.replace("**", "").replace("`", "").split()).strip("# -*")
+        if len(line) < 5 or line.startswith(("$ ", "{", "<", "~~~")):
+            continue
+        if re.search(r"(?i)https?://|password|secret|token[=: ]|api[_-]?key|密钥|密码|sk-[\w-]{10,}", line):
+            continue
+        sentence = re.split(r"[。！？]|(?<=\.)\s+", line, maxsplit=1)[0]
+        if len(sentence) >= 5:
+            return sentence[:120]
+    return ""
+
+
+def transcript(app, session, data):
+    """Only open a matching transcript in the client's own session directory."""
+    if not isinstance(session, str) or not re.fullmatch(r"[\w-]{8,100}", session):
+        return ""
+    home = Path.home()
+    path = data.get("transcript_path") or data.get("transcriptPath")
+    if app == "Codex":
+        root = Path(os.getenv("CODEX_HOME") or home / ".codex") / "sessions"
+        path = Path(path) if path else next(root.glob(f"*/*/*/*-{session}.jsonl"), None)
+        if not path or not path.name.endswith(f"-{session}.jsonl"):
+            return ""
+    elif app == "Claude" and path:
+        root = Path(os.getenv("CLAUDE_CONFIG_DIR") or home / ".claude") / "projects"
+        path = Path(path)
+        if path.name != session + ".jsonl":
+            return ""
+    elif app == "Grok":
+        root = home / ".grok/sessions"
+        path = next(root.glob(f"*/{session}/chat_history.jsonl"), None)
+    else:
+        return ""
+    if not path or not path.resolve().is_relative_to(root.resolve()) or not path.is_file():
+        return ""
+    # Hook calls must stay cheap even for very large conversations.
+    with path.open("rb") as stream:
+        offset = max(0, os.fstat(stream.fileno()).st_size - 262144)
+        stream.seek(offset)
+        lines = stream.read(262144).splitlines()
+    for raw in reversed(lines[1:] if offset else lines):
+        try:
+            row = json.loads(raw)
+        except (ValueError, UnicodeError):
+            continue
+        if app == "Codex":
+            payload = row.get("payload") or {}
+            if row.get("type") == "event_msg" and payload.get("type") in ("task_started", "task_complete", "user_message"):
+                break
+            if row.get("type") != "response_item" or payload.get("type") != "message":
+                continue
+            if payload.get("role") == "user":
+                break
+            if payload.get("role") != "assistant" or payload.get("phase") != "commentary":
+                continue
+            content = payload.get("content", [])
+            kind = "output_text"
+        elif app == "Claude":
+            message = row.get("message") or {}
+            content = message.get("content", [])
+            if row.get("type") == "user" and (isinstance(content, str) or any(
+                    item.get("type") == "text" for item in content)):
+                break
+            if row.get("type") != "assistant" or message.get("role") != "assistant" or row.get("isSidechain"):
+                continue
+            kind = "text"
+        else:
+            if row.get("type") == "user" and not row.get("synthetic_reason"):
+                break
+            if row.get("type") != "assistant":
+                continue
+            content = row.get("content")
+            kind = "text"
+        if isinstance(content, list):
+            content = " ".join(item.get("text", "") for item in content if item.get("type") == kind)
+        preview = excerpt(content)
+        if preview:
+            return preview
+    return ""
+
+
+def report(app):
+    block = os.getenv("REX_BLOCK")
+    if not block or not os.path.exists(SOCK):
+        return
+    data = json.load(sys.stdin)
+    # Grok also discovers Claude and Cursor hooks. Only its own entry reports.
+    if os.getenv("GROK_HOOK_EVENT") and app != "Grok":
+        return
+    event = data.get("hook_event_name") or data.get("hookEventName")
+    session = data.get("session_id") or data.get("sessionId") or data.get("conversation_id")
+    if app == "Cursor":
+        if event not in CURSOR:
+            return
+        event = "Stop" if event == "stop" else "PreToolUse"
+    if app == "Grok":
+        session = session or os.getenv("GROK_SESSION_ID")
+        event = event or os.getenv("GROK_HOOK_EVENT")
+        event = {e.lower(): e for e in EVENTS}.get(event.replace("_", "").lower(), event)
+    if event not in EVENTS or not session or data.get("agent_id") or data.get("parent_session_id"):
+        return
+    msg = dict(block=block, app=app, session=session, event=event,
+               call=data.get("tool_use_id") or data.get("toolUseId", ""))
+    if event != "Stop":
+        if app in ("Cursor", "OpenCode"):
+            preview = excerpt(data.get("text"))
+        else:
+            preview = transcript(app, session, data)
+        if not preview:
+            return
+        msg["activity"] = preview
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+        client.setblocking(False)
+        client.sendto(json.dumps(msg, ensure_ascii=False).encode(), SOCK)
+
+
+def plugin_dir():
+    deployed = Path.home() / ".config/sketchybar/plugins"
+    return deployed if (deployed / "rex_opencode/tui.js").is_file() else Path(__file__).resolve().parent
+
+
+def register_plugin(settings, path):
+    source = plugin_dir() / "rex_opencode/tui.js"
+    if not source.is_file():
+        raise ValueError("Deploy the OpenCode adapter first")
+    # V2 resolves a package directory. V1 imports the TUI entry file.
+    v2 = path.name == "cli.json"
+    entry = os.path.relpath(source.parent if v2 else source, path.parent)
+    plugins = settings.setdefault("plugins" if v2 else "plugin", [])
+    suffixes = ("/sketchybar/plugins/rex_opencode", "/sketchybar/plugins/rex_opencode/tui.js",
+                "/sketchybar/plugins/rex_opencode.js")
+    for i, plugin in enumerate(plugins):
+        if isinstance(plugin, str) and plugin.endswith(suffixes):
+            plugins[i] = entry
+            return
+    plugins.append(entry)
+
+
+def register_hooks(settings, app):
+    import shlex
+
+    hooks = settings.setdefault("hooks", {})
+    command = f'"$HOME/.local/bin/rex-activity" {app}'
+    if not (Path.home() / ".local/bin/rex-activity").is_file():
+        source = plugin_dir() / "rex_activity.py"
+        if not source.is_file():
+            raise ValueError("Deploy the SketchyBar plugin before installing hooks")
+        command = f'/usr/bin/env python3 {shlex.quote(str(source))} {app}'
+
+    def owned(hook):
+        if hook.get("type", "command") != "command":
+            return False
+        try:
+            words = shlex.split(hook.get("command", ""))
+        except ValueError:
+            return False
+        return (words == ["$HOME/.local/bin/rex-activity", app] or
+                (len(words) == 4 and words[:2] == ["/usr/bin/env", "python3"]
+                 and words[2].endswith("/.config/sketchybar/plugins/rex_activity.py")
+                 and words[3] == app))
+
+    if app == "Cursor":
+        settings.setdefault("version", 1)
+        for key in ("afterShellExecution", "afterFileEdit", "afterMCPExecution"):
+            if key in hooks:
+                hooks[key] = [h for h in hooks[key] if not owned(h)]
+                if not hooks[key]:
+                    del hooks[key]
+    for event in (CURSOR if app == "Cursor" else EVENTS):
+        groups = hooks.setdefault(event, [])
+        entries = groups if app == "Cursor" else [h for group in groups for h in group["hooks"]]
+        existing = [h for h in entries if owned(h)]
+        if existing:
+            for hook in existing:
+                if hook["command"] != command:
+                    hook["command"] = command
+        elif app == "Cursor":
+            groups.append({"command": command})
+        else:
+            groups.append({"hooks": [{"type": "command", "command": command, "timeout": 2}]})
+
+
+def install(app, path):
+    """Merge into user-owned settings without replacing unrelated hooks."""
+    import stat
+    import tempfile
+
+    if path.is_symlink():
+        raise ValueError(f"Refusing to replace symlink: {path}")
+    original = path.read_bytes() if path.exists() else b"{}"
+    settings = json.loads(original)
+    if app == "OpenCode":
+        register_plugin(settings, path)
+    else:
+        register_hooks(settings, app)
+    if settings == json.loads(original):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write((json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode())
+    staged = Path(tmp.name)
+    try:
+        if path.exists():
+            if path.read_bytes() != original:
+                raise ValueError(f"Settings changed during install: {path}")
+            staged.chmod(stat.S_IMODE(path.stat().st_mode))
+        staged.replace(path)
+        print(f"Updated {path}")
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--install"]:
+    tui = ".config/opencode/tui.jsonc"
+    if not (Path.home() / tui).exists() and (Path.home() / ".config/opencode/tui.json").exists():
+        tui = ".config/opencode/tui.json"
+    clients = list(CLIENTS.items())
+    cli = ".config/opencode/cli.json"
+    if (Path.home() / tui).exists():
+        clients.append(("OpenCode", tui))
+    # Leave first-run V1 migration to OpenCode when only legacy settings exist.
+    if (Path.home() / cli).exists() or not (Path.home() / tui).exists():
+        clients.append(("OpenCode", cli))
+    for app, rel in clients:
+        try:
+            install(app, Path.home() / rel)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            print(f"Skipping {app} activity hooks: {exc}", file=sys.stderr)
+elif __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in (*CLIENTS, "OpenCode"):
+    try:
+        report(sys.argv[1])
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass  # A missing bar or unexpected payload must never block the tool.
+    if sys.argv[1] == "Cursor":
+        print("{}")
