@@ -11,7 +11,7 @@ macOS-focused development environment managed with **Nix** ([nix-darwin](https:/
 | Editor | Neovim (LazyVim), lazygit, [gitu](https://github.com/altsem/gitu), delta |
 | Terminal | Ghostty (primary), Kitty, WezTerm, Alacritty — [OpenMono Nerd](https://openmono.com) |
 | Multiplexer | tmux (prefix `C-q`) + [sesh](https://github.com/joshmedeski/sesh) / [herdr](https://herdr.dev) |
-| Window mgmt | AeroSpace + SketchyBar + Hammerspoon |
+| Window mgmt | Spaceman + SketchyBar + Hammerspoon |
 | AI tooling | Claude Code & Codex configs/hooks via home-manager |
 
 ## Requirements
@@ -107,6 +107,7 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 │   ├── rex/                     # Rex terminal multiplexer config
 │   ├── sesh/                    # sesh session picker
 │   ├── sketchybar/              # Status bar items/plugins/helper
+│   ├── spaceman/                # Spaceman config.toml template
 │   ├── ghostty/ kitty/ wezterm/ alacritty/
 │   ├── yazi/                    # File manager
 │   ├── zsh/                     # Writable ~/.zshrc template (sources HM file)
@@ -126,22 +127,37 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 
 ## Key bindings (cheat sheet)
 
-### AeroSpace
+### Spaceman
+
+Install is the Homebrew cask `anomaly-spaceman` (nix-darwin). Do **not** `brew install --cask spaceman` — that is a different Spaces menu-bar app. Home Manager copies `.config/spaceman/config.toml` to `~/Library/Application Support/Spaceman/config.toml` when the file is missing. Edit the writable copy in Settings or with the CLI. Rebuilds preserve local rules. To share changes, copy them back to the template manually. After `darwin-rebuild switch`, grant Accessibility and run `open /Applications/Spaceman.app`. Pause any other tiling WM first.
+
+Spaceman uses explicit bindings only (`defaults = false`). Named workspaces `A`–`Z` are left disabled so Hammerspoon `alt+letter` app launchers keep working. `alt+h/j/k/l` stay free for Rex panes/tabs and herdr tabs/agents.
 
 | Keys | Action |
 |------|--------|
-| `alt+1` | Workspace 1 — all non-Rex apps |
-| `alt+2` | Workspace 2 — Rex |
-| `alt+shift+1` | Move window to workspace 1 |
-| `alt+shift+2` | Move window to workspace 2 |
-| `alt+tab` | Back-and-forth between the last two workspaces |
-| `alt+shift+h/j/k/l` | Move window left/down/up/right |
-| `alt+ctrl+f` | Fullscreen |
-| `alt+ctrl+shift+f` | Toggle floating/tiling |
-| `alt+shift+r` | Resize mode |
-| `alt+shift+;` | Service mode |
+| `alt+1` … `alt+9`, `alt+0` | Switch to workspace 1 … 10 |
+| `alt+shift+1` … `alt+shift+0` | Move focused window to workspace 1 … 10 |
+| `alt+tab` | Focus the previously focused workspace |
+| `alt+ctrl+h/j/k/l` | Focus tile left/down/up/right |
+| `alt+shift+h/j/k/l` | Move or nest the focused tile |
+| `alt+ctrl+f` / `alt+shift+f` | Toggle workspace Fullscreen Layout |
+| `alt+ctrl+shift+f` / `alt+shift+space` | Float or retile the focused window |
+| `alt+/` | Flip the root split axis |
+| `alt+-` / `alt+=` | Shrink or grow the focused tile |
 
-There are only two persistent workspaces (AeroSpace 0.21, `config-version = 2`). Workspace **1** holds every app except Rex; all of its windows are floating, so they may overlap and stack. Workspace **2** holds Rex, tiled. Routing is first-match: `com.superlogical.rex` → workspace 2, then a catch-all rule floats everything else on workspace 1. `alt+h/j/k/l` are deliberately **not** bound by AeroSpace; they belong to Rex panes and tabs.
+### SketchyBar workspaces
+
+SketchyBar runs on the main display. The song and cover appear between the Apple menu and the workspace numbers. Each numbered item shows one icon per tiled or floating window. The current workspace stays highlighted even when empty. Click a number to switch. The label `0` selects workspace 10. Rex uses the terminal glyph and Codex uses the OpenAI glyph.
+
+The music controls open for three seconds when playback starts or the song changes. Hover over the song, cover, or controls to keep them open. The button shows the next action. Homebrew supplies `media-control` for playback state and `nowplaying-cli` for metadata.
+
+Spaceman assigns all ten workspaces to `main` with `per_display_workspaces = false`. Existing writable configs need a one-time update for this routing. Run `spaceman config set per_display_workspaces false` followed by `for i in {1..10}; do spaceman workspaces assign "$i" main; done` in zsh. Check with `spaceman workspaces list`. After rebuilding, run `sketchybar --reload`.
+
+### Rex agent activity
+
+The capsule beside CPU replaces weather and memory. Working agents use distinct colors in the capsule and popup (Codex white, Claude orange, Gemini blue, Cursor silver, Copilot purple, OpenCode mint, Grok cyan, Pi pink). Waiting agents pulse amber. The popup shows errors in red and completed tasks in green for three seconds. The timer measures time since the observed status began. A reported percentage replaces it when available. Each reporting terminal counts once, including panes with subtasks.
+
+The capsule cycles only through working agents and those waiting for input, every three seconds. Completed tasks leave the rotation and its count immediately. Click it to focus the agent currently shown. When no agent is working or waiting for input, the capsule groups idle panes by agent with a colored logo and count per group, followed by `idle`. Agents without a matching glyph use a short name. Errors stay out of idle counts. Hover to see every agent, including idle ones. The popup uses an agent logo when available and the full agent name otherwise. Both lines open the same pane. The highlighted row marked `当前` identifies the focused pane in Rex’s current session, independently of rotation. Scroll to browse the list or click a row to select its session, tab and pane. Rex must be running and the agent must publish program status. The widget never starts the Rex server.
 
 ### Hammerspoon app launchers
 
@@ -160,7 +176,7 @@ There are only two persistent workspaces (AeroSpace 0.21, `config-version = 2`).
 | `alt+D` | WeChat DevTools |
 | `alt+E` | Simulator |
 
-Auto-resize on app launch (Raycast `alt+m`) is currently disabled because AeroSpace manages window placement; see `autoResizeOnLaunch` in `.hammerspoon/init.lua`.
+Hammerspoon stays in place for app launchers and input-method switching. Auto-resize on app launch (Raycast `alt+m`) is currently disabled; see `autoResizeOnLaunch` in `.hammerspoon/init.lua`.
 
 ### tmux
 
@@ -248,7 +264,7 @@ Typing `file.md` or `file.markdown` in zsh opens it with `mdd`.
    - `darwinConfigurations.dev` — macOS (nix-darwin + home-manager)
 3. `darwin.nix` — dock/finder defaults, Touch ID sudo, Homebrew casks/brews, binary caches (Tsinghua mirror + cache.nixos.org).
 4. `home.nix` — shared CLI tools and imports under `nix/apps/`.
-5. `home-darwin.nix` — AeroSpace, SketchyBar, Hammerspoon, fonts (yabai available but secondary).
+5. `home-darwin.nix` — SketchyBar, Hammerspoon, Spaceman, fonts (yabai config present; skhd commented out).
 
 ### Terminal font
 
@@ -296,8 +312,12 @@ LazyVim-based setup under `.config/nvim/`. Deployed pieces: `init.lua`, `lua/`, 
 | herdr Floax missing on a new machine | `rustup update stable` if rustc is below 1.88, then `CC=/usr/bin/clang herdr plugin install Tyru5/herdr-floax --ref d6b283110c2e455fb3782595549895a840585e2b --yes`. Nix `gcc` as `cc` fails with `library not found for -liconv`. Plugin starts on the next Herdr server start; `prefix+m` needs a config rebuild. |
 | herdr Terminal Browser missing on a new machine | `herdr plugin install zenbu-labs/terminal-browser/herdr-plugin --ref v0.9.0 --yes`. Plugin build installs the CLI to `~/.local/bin` (needs Ghostty/Kitty graphics). `prefix+u` needs a config rebuild; plugin starts on the next Herdr server start. |
 | herdr CLI says `protocol_mismatch` / Auto Title not renaming | Homebrew upgraded the binary, but the old server is still running. `herdr server stop` then reattach with `herdr` (this exits pane processes; supported agents resume). After that, `prefix+a` restarts Auto Title without another server stop. |
-| SketchyBar missing | Installed via Homebrew (`FelixKratz/formulae/sketchybar`); AeroSpace starts it on login. |
-| SketchyBar shows no workspace items | If SketchyBar was already running while AeroSpace was stopped, `spaces.sh` ran without an AeroSpace server. Run `sketchybar --reload` after AeroSpace is up. |
+| Rex capsule offline | Open Rex and check `sketchybar --query rex.agents`. The listener retries automatically. For errors inspect `~/Library/Caches/sketchybar-rex/listener.log`. |
+| SketchyBar missing | Installed via Homebrew (`FelixKratz/formulae/sketchybar`). Start it with `brew services start sketchybar`. |
+| SketchyBar music missing | The media widget uses Homebrew `nowplaying-cli` from nix-darwin. If `nowplaying-cli get title` returns `null` during playback on macOS 26, upgrade with `brew upgrade nowplaying-cli` (tested with 2.1.0). |
+| Spaceman missing or wrong app | Rebuild so nix-darwin installs cask `anomaly-spaceman`. Confirm `defaults read /Applications/Spaceman.app/Contents/Info CFBundleIdentifier` is `anomaly.spaceman`. Bare `spaceman` is a different app. |
+| Spaceman Settings cannot save | Rebuild once to migrate the old Home Manager symlink to a writable file. Check that `test -w "$HOME/Library/Application Support/Spaceman/config.toml"` succeeds. |
+| Two window managers fighting | Pause or quit AeroSpace / yabai before opening Spaceman (`aerospace enable off`, `yabai --stop-service`). |
 | tmux plugins missing | Open tmux and run `prefix + I`. |
 
 ## Contributing / personalizing

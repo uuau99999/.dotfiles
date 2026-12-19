@@ -6,6 +6,7 @@ SPOTIFY_EVENT="com.spotify.client.PlaybackStateChanged"
 sketchybar --add event spotify_change $SPOTIFY_EVENT \
   --add item media.name left \
   --set media.name script="$PLUGIN_DIR/media.sh" \
+  popup.drawing=off \
   popup.horizontal=on \
   popup.align=center \
   associated_display=active \
@@ -16,10 +17,10 @@ sketchybar --add event spotify_change $SPOTIFY_EVENT \
   icon.font="sketchybar-app-font:Regular:16.0" \
   icon.color="$MEDIA_ACCENT" \
   ignore_association=on \
-  --subscribe media.name mouse.entered mouse.exited.global \
+  --subscribe media.name mouse.entered mouse.exited mouse.exited.global \
   \
   --add item media.cover left \
-  --set media.cover icon.drawing=off \
+  --set media.cover icon.drawing=off script="$PLUGIN_DIR/media.sh" \
   label.drawing=off \
   background.image.scale=0.04 \
   background.color="$TRANSPARENT" \
@@ -28,22 +29,23 @@ sketchybar --add event spotify_change $SPOTIFY_EVENT \
   shadow=off \
   ignore_association=on \
   \
+  --subscribe media.cover mouse.entered mouse.exited \
   --add item media.back popup.media.name \
   --set media.back icon=$MEDIA_BACK \
   icon.padding_left=5 \
   icon.padding_right=5 \
   script="$PLUGIN_DIR/media.sh" \
   label.drawing=off \
-  --subscribe media.back mouse.clicked \
+  --subscribe media.back mouse.clicked mouse.entered mouse.exited \
   \
   --add item media.play popup.media.name \
-  --set media.play icon=$MEDIA_PLAY \
+  --set media.play icon=$MEDIA_PLAY update_freq=1 \
   icon.padding_left=5 \
   icon.padding_right=5 \
   updates=on \
   label.drawing=off \
   script="$PLUGIN_DIR/media.sh" \
-  --subscribe media.play mouse.clicked spotify_change \
+  --subscribe media.play mouse.clicked mouse.entered mouse.exited spotify_change \
   \
   --add item media.next popup.media.name \
   --set media.next icon=$MEDIA_NEXT \
@@ -51,7 +53,7 @@ sketchybar --add event spotify_change $SPOTIFY_EVENT \
   icon.padding_right=10 \
   label.drawing=off \
   script="$PLUGIN_DIR/media.sh" \
-  --subscribe media.next mouse.clicked \
+  --subscribe media.next mouse.clicked mouse.entered mouse.exited \
   \
   --add item media.shuffle popup.media.name \
   --set media.shuffle icon=$MEDIA_SHUFFLE \
@@ -60,7 +62,7 @@ sketchybar --add event spotify_change $SPOTIFY_EVENT \
   icon.padding_right=5 \
   label.drawing=off \
   script="$PLUGIN_DIR/media.sh" \
-  --subscribe media.shuffle mouse.clicked \
+  --subscribe media.shuffle mouse.clicked mouse.entered mouse.exited \
   \
   --add item media.repeat popup.media.name \
   --set media.repeat icon=$MEDIA_REPEAT \
@@ -69,4 +71,4 @@ sketchybar --add event spotify_change $SPOTIFY_EVENT \
   icon.padding_right=5 \
   label.drawing=off \
   script="$PLUGIN_DIR/media.sh" \
-  --subscribe media.repeat mouse.clicked
+  --subscribe media.repeat mouse.clicked mouse.entered mouse.exited

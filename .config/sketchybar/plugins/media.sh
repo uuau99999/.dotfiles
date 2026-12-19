@@ -1,12 +1,15 @@
-#!/usr/bin/env sh
-source "$CONFIG_DIR/colors.sh" # Loads all defined colors
+#!/bin/bash
+source "$CONFIG_DIR/colors.sh"
+source "$CONFIG_DIR/icons.sh"
+cache="$HOME/Library/Caches/sketchybar-media"
+mkdir -p "$cache"
 
 
 # ===== Player Detection & Control Abstraction =====
 
 get_active_player() {
   local bundle
-  bundle=$(nowplaying-cli get appBundleIdentifier 2>/dev/null | head -1)
+  bundle=$(nowplaying-cli get clientBundleIdentifier 2>/dev/null | head -1)
   # Fallback: some players (e.g. Chrome extensions) only expose ClientBundleIdentifier
   if [ -z "$bundle" ] || [ "$bundle" = "null" ]; then
     bundle=$(nowplaying-cli get-raw 2>/dev/null \
@@ -58,13 +61,7 @@ back() {
 }
 
 play() {
-  local player
-  player=$(get_active_player)
-  case "$player" in
-    com.spotify.client) osascript -e 'tell application "Spotify" to playpause' ;;
-    com.apple.Music)    osascript -e 'tell application "Music" to playpause' ;;
-    *)                  nowplaying-cli togglePlayPause ;;
-  esac
+  /opt/homebrew/bin/media-control toggle-play-pause
 }
 
 repeat() {
@@ -125,15 +122,11 @@ shuffle() {
 # ===== Display Update =====
 
 update() {
-  PLAYING=1
   PLAYER=$(get_active_player)
 
   # Dual-channel: Spotify native event (instant) vs nowplaying-cli (universal)
   if [ "$SENDER" = "spotify_change" ] && [ "$PLAYER" = "com.spotify.client" ]; then
     # Fast path: Spotify native event with $INFO JSON
-    if [ "$(echo "$INFO" | jq -r '.["Player State"]')" = "Playing" ]; then
-      PLAYING=0
-    fi
     TRACK="$(echo "$INFO" | jq -r .Name | cut -c1-40)"
     ARTIST="$(echo "$INFO" | jq -r .Artist | cut -c1-20)"
     ALBUM="$(echo "$INFO" | jq -r .Album | cut -c1-20)"
@@ -152,8 +145,6 @@ update() {
     # Universal path (timer-based polling)
     if [ "$PLAYER" = "com.spotify.client" ]; then
       # Spotify: use AppleScript for consistent text + cover data
-      PSTATE=$(osascript -e 'tell application "Spotify" to get player state' 2>/dev/null)
-      [ "$PSTATE" = "playing" ] && PLAYING=0
       TRACK=$(osascript -e 'tell application "Spotify" to get name of current track' 2>/dev/null | cut -c1-40)
       ARTIST=$(osascript -e 'tell application "Spotify" to get artist of current track' 2>/dev/null | cut -c1-20)
       ALBUM=$(osascript -e 'tell application "Spotify" to get album of current track' 2>/dev/null | cut -c1-20)
@@ -170,10 +161,6 @@ update() {
       fi
     else
       # Other players: nowplaying-cli
-      RATE=$(nowplaying-cli get playbackRate 2>/dev/null)
-      if [ -n "$RATE" ] && [ "$RATE" != "null" ] && [ "$RATE" != "0" ]; then
-        PLAYING=0
-      fi
       TRACK=$(nowplaying-cli get title 2>/dev/null | cut -c1-40)
       ARTIST=$(nowplaying-cli get artist 2>/dev/null | cut -c1-20)
       ALBUM=$(nowplaying-cli get album 2>/dev/null | cut -c1-20)
@@ -220,13 +207,6 @@ update() {
     com.spotify.client|com.apple.Music) SHOW_EXTRA="on" ;;
   esac
 
-  # Play/pause icon
-  if [ $PLAYING -eq 0 ]; then
-    PLAY_ICON="􀊆"  # pause icon (media is playing)
-  else
-    PLAY_ICON="􀊄"  # play icon (media is paused)
-  fi
-
   args=(--animate sin 10)
   if [ -n "$TRACK" ] && [ "$TRACK" != "null" ]; then
     if [ -z "$ARTIST" ] || [ "$ARTIST" = "null" ]; then
@@ -235,7 +215,6 @@ update() {
       args+=(--set media.name label="$ARTIST - $TRACK" drawing=on)
     fi
     args+=(--set media.name icon="$PLAYER_ICON" icon.drawing=on icon.color="$ICON_ACCENT" \
-           --set media.play icon="$PLAY_ICON" \
            --set media.shuffle icon.highlight=$SHUFFLE drawing=$SHOW_EXTRA \
            --set media.repeat icon.highlight=$REPEAT drawing=$SHOW_EXTRA)
 
@@ -257,11 +236,12 @@ update() {
       args+=(--set media.cover drawing=off)
     fi
   else
+    : > "$cache/hover"
+    : > "$cache/playback"
     args+=(--set media.name icon.drawing=off \
            --set media.cover drawing=off \
            --set media.name drawing=off \
-           --set media.name popup.drawing=off \
-           --set media.play icon="$PLAY_ICON")
+           --set media.name popup.drawing=off)
   fi
   sketchybar -m "${args[@]}"
 }
@@ -279,18 +259,64 @@ mouse_clicked() {
   esac
 }
 
-mouse_hover_enter() {
-  sketchybar -m --set "$NAME" popup.drawing=on
-}
+# Keep the button independent of artwork and slow metadata requests.
+# Playback rate alone can be stale while QQ Music is paused.
+sync_playback() {
+  local state playing previous icon deadline
+  deadline=$(cat "$cache/until" 2>/dev/null)
+  if [[ -n "$deadline" && $(date +%s) -ge "$deadline" ]]; then
+    : > "$cache/until"
+    if [[ ! -s "$cache/hover" ]]; then
+      sketchybar --set media.name popup.drawing=off
+    fi
+  fi
+  state=$(/opt/homebrew/bin/media-control get 2>/dev/null |
+    jq -cer '[.playing, .bundleIdentifier, .title, .artist]') || return
+  previous=$(cat "$cache/playback" 2>/dev/null)
+  icon=$MEDIA_PLAY
+  playing=$(jq -r '.[0] and (.[2] != null and .[2] != "")' <<< "$state")
+  if [[ "$playing" == true ]]; then icon=$MEDIA_PAUSE; fi
+  sketchybar --set media.play icon="$icon"
 
-mouse_hover_exit() {
-  sketchybar -m --set "$NAME" popup.drawing=off
+  if [[ "$state" != "$previous" ]]; then
+    printf '%s\n' "$state" > "$cache/playback"
+    if [[ "$playing" == true ]]; then
+      printf '%s\n' "$(( $(date +%s) + 3 ))" > "$cache/until"
+      sketchybar --set media.name popup.drawing=on
+    fi
+  fi
 }
 
 case "$SENDER" in
-  "mouse.clicked") mouse_clicked ;;
-  "mouse.entered") mouse_hover_enter ;;
-  "mouse.exited.global") mouse_hover_exit ;;
-  "forced") exit ;;
-  *) update ;;
+  mouse.clicked)
+    mouse_clicked
+    sleep 0.35
+    sync_playback
+    ;;
+  mouse.entered)
+    echo "$NAME" > "$cache/hover"
+    sketchybar --set media.name popup.drawing=on
+    sync_playback
+    ;;
+  mouse.exited|mouse.exited.global)
+    # Allow crossing the gap from the song or cover to the popup buttons.
+    if [[ "$SENDER" == mouse.exited.global || $(cat "$cache/hover" 2>/dev/null) == "$NAME" ]]; then
+      : > "$cache/hover"
+      sleep 0.35
+      if [[ ! -s "$cache/hover" ]]; then
+        sketchybar --set media.name popup.drawing=off
+      fi
+    fi
+    ;;
+  *)
+    if [[ "$NAME" == media.play ]]; then
+      if [[ "$SENDER" == forced ]]; then
+        : > "$cache/hover"
+      fi
+      sync_playback
+    fi
+    if [[ "$NAME" == media.name || "$SENDER" == spotify_change ]]; then
+      update
+    fi
+    ;;
 esac

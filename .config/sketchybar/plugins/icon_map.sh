@@ -396,7 +396,7 @@ function __icon_map() {
   "1Password")
     icon_result=":one_password:"
     ;;
-  "ChatGPT")
+  "ChatGPT" | "Codex")
     icon_result=":openai:"
     ;;
   "OpenVPN Connect")
@@ -531,7 +531,7 @@ function __icon_map() {
   "Telegram")
     icon_result=":telegram:"
     ;;
-  "Terminal" | "终端")
+  "Rex" | "Terminal" | "终端")
     icon_result=":terminal:"
     ;;
   "Typora")

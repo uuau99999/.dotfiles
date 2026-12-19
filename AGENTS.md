@@ -51,7 +51,7 @@ cd ~/.dotfiles && stow .
 │   ├── home.nix               # shared packages + imports
 │   ├── home-darwin.nix        # macOS-only app modules
 │   ├── apps/                  # zsh, nvim, tmux, git, claude-code, codex,
-│   │                          # herdr, sesh, aerospace, hammerspoon,
+│   │                          # herdr, sesh, hammerspoon, spaceman,
 │   │                          # sketchybar, fonts, uv/pipx-packages, ...
 │   ├── programs/              # custom package wrappers (sketchybar font, OpenMono Nerd, …)
 │   └── assets/fonts/          # private fonts (Ioskeley Mono); OpenMono Nerd is fetched, not vendored
@@ -62,6 +62,7 @@ cd ~/.dotfiles && stow .
 │   ├── rex/
 │   ├── sesh/
 │   ├── sketchybar/
+│   ├── spaceman/              # Spaceman config.toml template
 │   ├── ghostty/ kitty/ wezterm/ alacritty/
 │   ├── yazi/
 │   ├── zsh/                   # writable ~/.zshrc template (sources HM file)
@@ -93,7 +94,7 @@ cd ~/.dotfiles && stow .
    - Extra flake inputs: `gitu` (`github:altsem/gitu`) → exposed as `gituPackage` in specialArgs
 3. **`darwin.nix`** — dock/finder, hide menu bar, Touch ID for sudo, Homebrew casks/brews, substituters (incl. gitu.cachix.org)
 4. **`home.nix`** — CLI packages (`eza`, `bat`, `fd`, `ripgrep`, `fnm`, `go`, `uv`, `pipx`, `television`, `gitu`, …) and shared `home.file`
-5. **`home-darwin.nix`** — AeroSpace, SketchyBar, Hammerspoon, fonts; yabai module present, skhd commented out
+5. **`home-darwin.nix`** — SketchyBar, Hammerspoon, Spaceman, fonts; yabai module present; skhd commented out
 
 ### Where configs are managed
 
@@ -109,8 +110,8 @@ cd ~/.dotfiles && stow .
 | herdr | `nix/apps/herdr.nix` → `.config/herdr/` (GitHub plugins stay in `~/.config/herdr/plugins/`, not HM) |
 | Rex | `nix/apps/rex.nix` → `.config/rex/init.lua` |
 | sesh | `nix/apps/sesh.nix` → `.config/sesh/` |
-| AeroSpace TOML | `nix/apps/aerospace.nix` (inline) |
 | Hammerspoon | `nix/apps/hammerspoon.nix` → `.hammerspoon/` |
+| Spaceman | Homebrew cask `anomaly-spaceman` in `darwin.nix`; `nix/apps/spaceman.nix` seeds writable `~/Library/Application Support/Spaceman/config.toml` from `.config/spaceman/config.toml` |
 | SketchyBar | `nix/apps/sketchybar.nix` → `.config/sketchybar/` |
 | Terminals (ghostty/kitty/wezterm) | `home.nix` `home.file` |
 | OpenMono Nerd (terminal font) | `nix/programs/openmono-nerd.nix` → `home.packages`; macOS copy to `~/Library/Fonts` in `nix/apps/fonts.nix` |
@@ -174,20 +175,30 @@ cd ~/.dotfiles && stow .
 - `lazy-lock.json` / `lazyvim.json` linked from shell init if missing (not HM-managed, so Lazy can update locks)
 - Vue/TS-oriented plugins; avante, harpoon, yazi, neogit, etc. under `lua/plugins/`
 
-### AeroSpace
-
-- Config generated inline in `nix/apps/aerospace.nix`; targets AeroSpace 0.21 (`config-version = 2`, persistent workspaces `1`/`2`)
-- Two-workspace model: workspace 1 = every app except Rex, all floating (overlap allowed); workspace 2 = Rex, tiled
-- `on-window-detected` is first-match: `com.superlogical.rex` → workspace 2, then a catch-all floats everything else on workspace 1
-- Keys: `alt+1`/`alt+2` switch, `alt+shift+1`/`alt+shift+2` move window, `alt+tab` back-and-forth, `alt+shift+h/j/k/l` move, `alt+ctrl+f` fullscreen, `alt+shift+r` resize mode, `alt+shift+;` service mode
-- `alt+h/j/k/l` are intentionally unbound so Rex can use them for panes/tabs
-- Starts SketchyBar on startup; notifies SketchyBar on workspace change
-
 ### Hammerspoon
 
+- Keep `.hammerspoon/` intact. Spaceman does not replace these bindings.
 - `alt+A` Cursor, `alt+B` Brave, `alt+C` Chrome, `alt+I`/`alt+R` Rex, `alt+W` WeCom, `alt+S` Spotify, `alt+Q` QQMusic, `alt+Y` YouTube Music, `alt+N` Notes, `alt+Z` Telegram, `alt+D` WeChat DevTools, `alt+E` Simulator
-- Auto input method switching (`input-source.lua`)
-- Auto-resize on app launch via Raycast `alt+m` is currently disabled (`autoResizeOnLaunch = false` in `init.lua`) because AeroSpace manages window placement and it added switching lag
+- Auto input method switching (`input-source.lua`); `ctrl+cmd+.` shows focused app path / name / IME
+- Auto-resize on app launch via Raycast `alt+m` is currently disabled (`autoResizeOnLaunch = false` in `init.lua`) because a window manager can place windows and it added switching lag
+- Do not enable Spaceman named workspaces `A`–`Z`: those register `Option+letter` and would steal the Hammerspoon launchers
+
+### Spaceman
+
+- macOS tiling WM from [anomalyco/spaceman](https://github.com/anomalyco/spaceman). Apple silicon, macOS 14+. Not in nixpkgs; installed as Homebrew cask `anomaly-spaceman` (never bare `spaceman`, which is a different Spaces utility)
+- `writableSpacemanConfig` runs after `linkGeneration` removes the legacy symlink. It seeds `~/Library/Application Support/Spaceman/config.toml` from `.config/spaceman/config.toml` only when absent. Keep the live file writable for Settings and CLI rules. Never manage it via `home.file`. Template changes only affect fresh installs.
+- After rebuild: grant Accessibility, then `open /Applications/Spaceman.app`. Confirm bundle id `anomaly.spaceman`
+- Do not run Spaceman together with AeroSpace, yabai, or another tiling WM. Keep the yabai brew disabled; yabai config files may still be deployed
+- Named workspaces `A`–`Z` stay off so Hammerspoon `alt+letter` launchers keep working
+- Spaceman uses explicit bindings only (`defaults = false`). Plain `alt+letter` chords are omitted because Rex and herdr use them. Directional focus is `alt+ctrl+h/j/k/l`. `alt+shift+h/j/k/l` still move tiles
+- Layout shortcuts: `alt+ctrl+f` fullscreen layout, `alt+ctrl+shift+f` float/retile
+- Explicit numbered workspace shortcuts remain `alt+1`…`alt+0` / `alt+shift+1`…`alt+shift+0`; `alt+tab` is back-and-forth
+- Spotify and QQ Music float via `[[rules]]`. Keep workspaces 1–10 assigned to `main` with `per_display_workspaces = false`. Update both the template and existing writable config when changing routing
+- SketchyBar uses `display=main`. Keep the left items in order: Apple, media, Spaceman, front app. `plugins/spaceman.py` polls `spaceman ctl debug` once per second and on events, supplements live windows with bound slots and floating entries from Spaceman’s `workspace-state.json` (0.3.11 omits parked tiles from debug), selects the main display by ID, and caches state in `~/Library/Caches/sketchybar-spaceman`. Use ordinary items, independent of macOS Spaces. Verify with `sketchybar --query spaceman.1` and `spaceman workspaces list`
+- `items/rex.sh` adds the Rex capsule beside CPU instead of weather and memory. `plugins/rex_agents.py` reads the bundled Rex CLI with `--autostart=false`, subscribes to `events --all --json` and reconciles `program_status` every minute. Read conversation titles via `block call title` and `title_changed`, with the status title as fallback. Rotate only `working` and `blocked` panes every three seconds. Remove completed panes immediately from the capsule. Only the popup retains `done` for three seconds before displaying idle. Keep `ACCENTS` in sync with `APPS` and the idle slots in `items/rex.sh`. The `rex.summary` bracket groups idle counts by agent in reverse SketchyBar insertion order. On hover use the Rex app’s current session and its active window’s focused block to mark the selected row. Use `LOGOS` with a full-name fallback in `rex.row.N`. Keep `rex.title.N` paired with its header for hover and click handling. Bind each click script to the full block ID, keep row order stable while hovering, and select the current session and window with the macOS client before focusing the pane. Keep the static logo in the app-font icon and the spinner and digits together in the monospaced OpenMono Nerd label to prevent layout jitter. Animate only changed widths and colors. Spinner ticks must leave transitions alone. Keep one listener per user via the lock in `~/Library/Caches/sketchybar-rex`. Only count recognized agent apps, never capture terminal text. Verify `rex.agents` and `rex.row.0` with `sketchybar --query`.
+- `media.play` polls `media-control get` once per second. Use the `playing` boolean for the action icon. Keep the hover handlers on the song, cover and all popup buttons.
+- SketchyBar metadata polling depends on Homebrew `nowplaying-cli` in `nix/darwin.nix`. Version 2.1.0 works on macOS 26.5.1. Version 1.2.1 returned null during playback.
+- Validate: `spaceman config-check "$HOME/Library/Application Support/Spaceman/config.toml"`
 
 ### Shell aliases (from `zsh.nix`)
 
@@ -301,7 +312,7 @@ Edit `system.defaults` in `darwin.nix`.
 - Hand-edit live HM symlinks under `~` for managed files
 - Manage `~/.zshrc` via `home.file` / `programs.zsh` output — it must stay a writable regular file that sources `~/.zshrc.home-manager`
 - Remove `--impure` from documented commands
-- Assume Linux has AeroSpace / SketchyBar / Hammerspoon modules applied (they are darwin-only)
+- Assume Linux has SketchyBar / Hammerspoon / Spaceman modules applied (they are darwin-only)
 - Ship structural/workflow changes without checking AGENTS.md / README.md
 
 ## Verification checklist
