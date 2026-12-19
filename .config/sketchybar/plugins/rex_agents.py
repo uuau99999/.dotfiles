@@ -25,7 +25,7 @@ LOGOS = {"Codex": ":codex:", "Claude": ":claude:", "Gemini": ":gemini:",
          "Cursor": ":cursor:", "Copilot": ":copilot:"}
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 ORDER = ["blocked", "error", "working", "done", "idle"]
-# Light accents keep dark capsule text readable on every agent.
+# Keep bright logo accents on the dark popup and idle bracket.
 ACCENTS = {
     "Codex": "0xffffffff",
     "Claude": "0xffe88b63",
@@ -64,6 +64,19 @@ def display_record(record, now):
 
 def accent(record):
     return COLORS.get(record["state"], ACCENTS.get(record["app"], "0xff8aadf4"))
+
+
+def foreground(background):
+    # Relative luminance of SketchyBar's AARRGGBB color (idle uses the bracket RGB).
+    def linear(channel):
+        c = int(channel, 16) / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    red, green, blue = map(linear, (background[4:6], background[6:8], background[8:10]))
+    luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+    black = (luminance + 0.05) / 0.05
+    white = 1.05 / (luminance + 0.05)
+    return "0xffffffff" if white > black else "0xff000000"
 
 
 def rex(*args):
@@ -367,7 +380,8 @@ class Island:
             if state == "working":
                 marker = SPINNER[int(now * 4) % len(SPINNER)]
             elif state == "blocked" and int(now) % 2:
-                color = "0xffeed49f"  # Alternate between the agent accent and amber.
+                # Keep the same foreground throughout the amber pulse.
+                color = "0xffa86412" if foreground(color) == "0xffffffff" else "0xffeed49f"
             label = describe(r, now) if state == "working" else marker + " " + describe(r, now)
             if len(self.rotation) > 1:
                 position = self.rotation.index(current) + 1
@@ -407,35 +421,34 @@ class Island:
             width = str(22 + 7 * units)
         if groups:
             width = "39"
+        ink = foreground(color)
         fields["rex.agents"] = (
             click_script(current), "padding_left=" + ("0" if groups else "6"),
             "icon.drawing=" + ("on" if current else "off"),
             "label.padding_left=" + ("6" if groups else "2" if current else "11"),
             "width=" + width, "align=left", "label.font=" + font,
             "icon=" + icon, "label=" + label, "background.color=" + color,
-            "icon.color=0xff1e1e2e", "label.color=0xff939ab7" if groups else "label.color=0xff1e1e2e",
+            "icon.color=" + ink, "label.color=" + ink,
             "popup.drawing=" + ("on" if self.hover and ids else "off"))
-        self.apply(fields, phase)
+        self.apply(fields, phase, ink)
 
-    def apply(self, fields, phase):
+    def apply(self, fields, phase, ink):
         # Do not resubmit animated properties on timer, hover or spinner ticks.
         immediate, transition, pulse = [], [], []
         for name, values in fields.items():
             old = dict(v.split("=", 1) for v in self.last.get(name, ()))
+            # Swap contrasting palettes atomically to avoid gray-on-gray frames.
+            swap = name == "rex.agents" and old.get("label.color") != ink
             for value in values:
                 key, target = value.split("=", 1)
                 if old.get(key) == target:
                     continue
                 batch = immediate
-                if key in old and key in ("width", "background.color", "icon.color"):
+                if key in old and (key == "width" or (not swap and key in ("background.color", "icon.color"))):
                     batch = transition
                     if name == "rex.agents" and key == "background.color" and self.phase == phase == "blocked":
                         batch = pulse
                 batch.extend(["--set", name, value])
-        if self.last and self.phase != phase and phase != "resting":
-            # Fade the new text in once. Keep the app logo at full opacity.
-            immediate.extend(["--set", "rex.agents", "label.color=0x401e1e2e"])
-            transition.extend(["--set", "rex.agents", "label.color=0xff1e1e2e"])
         args = [BAR, *immediate]
         if transition:
             args.extend(["--animate", "sin", "14", *transition])

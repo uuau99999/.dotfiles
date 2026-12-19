@@ -237,7 +237,6 @@ update() {
     fi
   else
     : > "$cache/hover"
-    : > "$cache/playback"
     args+=(--set media.name icon.drawing=off \
            --set media.cover drawing=off \
            --set media.name drawing=off \
@@ -262,29 +261,12 @@ mouse_clicked() {
 # Keep the button independent of artwork and slow metadata requests.
 # Playback rate alone can be stale while QQ Music is paused.
 sync_playback() {
-  local state playing previous icon deadline
-  deadline=$(cat "$cache/until" 2>/dev/null)
-  if [[ -n "$deadline" && $(date +%s) -ge "$deadline" ]]; then
-    : > "$cache/until"
-    if [[ ! -s "$cache/hover" ]]; then
-      sketchybar --set media.name popup.drawing=off
-    fi
-  fi
-  state=$(/opt/homebrew/bin/media-control get 2>/dev/null |
-    jq -cer '[.playing, .bundleIdentifier, .title, .artist]') || return
-  previous=$(cat "$cache/playback" 2>/dev/null)
+  local playing icon
+  playing=$(/opt/homebrew/bin/media-control get 2>/dev/null |
+    jq -r '.playing and (.title != null and .title != "")') || return
   icon=$MEDIA_PLAY
-  playing=$(jq -r '.[0] and (.[2] != null and .[2] != "")' <<< "$state")
   if [[ "$playing" == true ]]; then icon=$MEDIA_PAUSE; fi
   sketchybar --set media.play icon="$icon"
-
-  if [[ "$state" != "$previous" ]]; then
-    printf '%s\n' "$state" > "$cache/playback"
-    if [[ "$playing" == true ]]; then
-      printf '%s\n' "$(( $(date +%s) + 3 ))" > "$cache/until"
-      sketchybar --set media.name popup.drawing=on
-    fi
-  fi
 }
 
 case "$SENDER" in
