@@ -140,7 +140,8 @@ cd ~/.dotfiles && stow .
 ### Rex
 
 - Config lives in `.config/rex/init.lua`, deployed as a **read-only** symlink. Edit in-repo, then rebuild.
-- Prefix: **`C-q`**. `prefix+p` opens a floating layer labeled `sessionizer` that runs `bash ~/.config/tmux/tmux-sessionizer --rex` with `shell = "none"`. A second press focuses the existing layer instead of creating another.
+- Prefix: **`C-q`**. `prefix+f` queues the client action `session.switch` (same picker as `cmd+k`). `prefix+p` opens a floating layer labeled `sessionizer` that runs `bash ~/.config/tmux/tmux-sessionizer --rex` with `shell = "none"`. A second press focuses the existing layer instead of creating another.
+- Floating-layer animation cannot be disabled from `init.lua`. `rex.set` is resume-rule settings only, and `session.new_layer` has no animation option. The app setting is Settings > Interface > Animation > Animation style; macOS Reduce Motion also forces animations off.
 - Session names use the repo `basename` with no `tr . _`. New sessions start a plain shell in the selected directory.
 - `pick_git_session` remains in `init.lua` unbound, for rollback to Rex's native palette.
 - Switching the visible session from the script requires Remote Control in Rex Settings > General.

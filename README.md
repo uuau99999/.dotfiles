@@ -195,7 +195,7 @@ Prefix is also `C-q`. Auto Title names tabs/panes from cwd, git branch, and agen
 
 ### rex
 
-Config lives at `.config/rex/init.lua` (read-only symlink; edit in-repo then rebuild). Prefix is also `C-q`. `cmd+k` keeps Rex's default session picker, and `prefix+f` opens the same one. `prefix+p` opens a floating layer that runs `~/.config/tmux/tmux-sessionizer --rex`: the same `~/.tmux-repo` roots and `tmux-preview` fzf UI as tmux, then it focuses the session whose label matches the repo basename or creates a plain shell session in that directory. Switching the visible session needs **Remote Control** turned on in Rex Settings > General. The older native-palette action `pick_git_session` is still in `init.lua` but unbound. `prefix+l` toggles between the two most recently used sessions and remembers the pair in `~/.config/rex/last-session`; after a switch made by other means it falls back to Rex's focus history. `prefix+g`, `prefix+n`, and `prefix+m` toggle floating panes labeled `gitu`, `nvim`, and `scratch`; they are scoped to the session, so any tab finds the same pane, and minimizing keeps the program running. Tab switching keeps Rex's defaults: `ctrl+tab` / `ctrl+shift+tab` and `shift+cmd+]` / `shift+cmd+[`. `prefix+[` enters Rex's vim-style Copy Mode (`shift+cmd+c` also works), and `prefix+]` pastes the clipboard.
+Config lives at `.config/rex/init.lua` (read-only symlink; edit in-repo then rebuild). Prefix is also `C-q`. `cmd+k` keeps Rex's default session picker (`session.switch`), and `prefix+f` opens the same one. Press `ctrl+q`, release it, then press `f`; holding Control makes the second key `ctrl+f`, which does not match the binding. `prefix+p` opens a floating layer that runs `~/.config/tmux/tmux-sessionizer --rex`: the same `~/.tmux-repo` roots and `tmux-preview` fzf UI as tmux, then it focuses the session whose label matches the repo basename or creates a plain shell session in that directory. Switching the visible session needs **Remote Control** turned on in Rex Settings > General. The older native-palette action `pick_git_session` is still in `init.lua` but unbound. `prefix+l` toggles between the two most recently used sessions and remembers the pair in `~/.config/rex/last-session`; after a switch made by other means it falls back to Rex's focus history. `prefix+g`, `prefix+n`, and `prefix+m` toggle floating panes labeled `gitu`, `nvim`, and `scratch`; they are scoped to the session, so any tab finds the same pane, and minimizing keeps the program running. Tab switching keeps Rex's defaults: `ctrl+tab` / `ctrl+shift+tab` and `shift+cmd+]` / `shift+cmd+[`. `prefix+[` enters Rex's vim-style Copy Mode (`shift+cmd+c` also works), and `prefix+]` pastes the clipboard.
 
 | Keys | Action |
 |------|--------|
@@ -206,7 +206,7 @@ Config lives at `.config/rex/init.lua` (read-only symlink; edit in-repo then reb
 | `prefix + ]` | Paste the clipboard into the focused pane |
 | `prefix + 1..9` | Go to tab |
 | `prefix + l` | Toggle to the other of the two most recently used sessions |
-| `prefix + f` | Pick an existing session (`session.switch`) |
+| `prefix + f` | Pick an existing session (`session.switch`, same as `cmd+k`) |
 | `prefix + p` | Open the Git sessionizer floating layer (`tmux-sessionizer --rex`); needs Remote Control |
 | `prefix + g` | Toggle the session's gitu floating pane |
 | `prefix + n` | Toggle the session's Neovim floating pane |
@@ -290,6 +290,8 @@ LazyVim-based setup under `.config/nvim/`. Deployed pieces: `init.lua`, `lua/`, 
 | herdr cannot write `config.toml` | Symlink is read-only by design. Edit `.config/herdr/config.toml` in this repo and rebuild. |
 | rex cannot write `init.lua` | Symlink is read-only by design. Edit `.config/rex/init.lua` in this repo and rebuild. |
 | Rex `prefix+p` creates a session but the window does not switch | Turn on Remote Control in Rex Settings > General, then retry. The sessionizer prints the CLI error in the floating layer if `rex do session.select` is refused. |
+| Rex `prefix+f` does nothing | Use `ctrl+q`, then `f`, without holding Control. `cmd+k` should still open the same picker. If `cmd+k` works and `prefix+f` does not, run `rex keymap` and confirm `ctrl+q>f` is bound to `switch_session`. |
+| Rex floating panes animate open | `init.lua` cannot turn this off: `rex.set` currently accepts resume-rule settings only, and `session.new_layer` has no animation flag. Set Settings > Interface > Animation > Animation style to Off, or turn on macOS Reduce Motion. |
 | herdr Auto Title missing on a new machine | `herdr plugin install kryptamine/herdr-auto-title --ref v0.8.0 --yes`. Plugin starts on the next Herdr server start. |
 | herdr Floax missing on a new machine | `rustup update stable` if rustc is below 1.88, then `CC=/usr/bin/clang herdr plugin install Tyru5/herdr-floax --ref d6b283110c2e455fb3782595549895a840585e2b --yes`. Nix `gcc` as `cc` fails with `library not found for -liconv`. Plugin starts on the next Herdr server start; `prefix+m` needs a config rebuild. |
 | herdr Terminal Browser missing on a new machine | `herdr plugin install zenbu-labs/terminal-browser/herdr-plugin --ref v0.9.0 --yes`. Plugin build installs the CLI to `~/.local/bin` (needs Ghostty/Kitty graphics). `prefix+u` needs a config rebuild; plugin starts on the next Herdr server start. |

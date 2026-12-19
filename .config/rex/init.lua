@@ -230,9 +230,21 @@ rex.action{
   end,
 }
 
+-- session.switch is the Mac action behind cmd+k (Change Session…). Queue it
+-- from a config action so the client opens the picker after the prefix
+-- sequence has finished.
+rex.action{
+  name = "switch_session",
+  title = "Session: Change Session…",
+  category = "Session",
+  run = function(ctx)
+    rex.client.queue("session.switch")
+  end,
+}
+
 -- Sessions: toggle last session, pick, create by Git repo, rename, close.
 rex.bind("ctrl+q>l", "last_session")
-rex.bind("ctrl+q>f", "session.switch")
+rex.bind("ctrl+q>f", "switch_session")
 rex.bind("ctrl+q>,", "session.rename")
 rex.bind("ctrl+q>shift+x", "session.close")
 
@@ -368,6 +380,8 @@ rex.action{
       return
     end
 
+    -- session.new_layer has no animation flag. Rex config settings via rex.set
+    -- are resume rules only; floating-layer motion is an app setting.
     local r, err = rex.session.new_layer{
       bounds = { 0.04, 0.04, 0.92, 0.92 },
       focus = true,
