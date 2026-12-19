@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 #
 # Pick a Git repository from ~/.tmux-repo and focus or create its session.
+# --rex-sessions picks an existing Rex session by ID.
 # Default mode talks to tmux. Pass --rex, or run inside a Rex terminal
 # (REX_BLOCK is set), to talk to Rex instead.
 
 rex_mode=0
-if [[ "${1:-}" == "--rex" ]]; then
+sessions_only=0
+if [[ "${1:-}" == "--rex-sessions" ]]; then
+  rex_mode=1
+  sessions_only=1
+  shift
+elif [[ "${1:-}" == "--rex" ]]; then
   rex_mode=1
   shift
 elif [[ -n "${REX_BLOCK:-}" ]]; then
@@ -117,84 +123,98 @@ if [[ "$rex_mode" -eq 1 ]]; then
 
   setup_rex_path
 
-  repo_file="${HOME}/.tmux-repo"
-  if [[ ! -f "$repo_file" ]]; then
-    pause_and_fail "tmux-sessionizer: $repo_file file not found"
-  fi
-
   for dep in fzf jq rex; do
     if ! command -v "$dep" >/dev/null 2>&1; then
       pause_and_fail "tmux-sessionizer: '$dep' not found in PATH" 127
     fi
   done
 
-  roots=()
-  while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
-    line="$(trim "$raw_line")"
-    [[ -z "$line" || "$line" == \#* ]] && continue
-    path="$(expand_path "$line")"
-    if [[ -d "$path" ]]; then
-      roots+=("$path")
+  if [[ "$sessions_only" -eq 1 ]]; then
+    if ! sessions_json="$(list_sessions_json)"; then
+      pause_and_fail "tmux-sessionizer: could not list Rex sessions"
     fi
-  done <"$repo_file"
-
-  if [[ ${#roots[@]} -eq 0 ]]; then
-    pause_and_fail "tmux-sessionizer: no existing directories listed in $repo_file"
-  fi
-
-  repos=()
-  while IFS= read -r repo; do
-    [[ -n "$repo" ]] && repos+=("$repo")
-  done < <(
-    find "${roots[@]}" \
-      -mindepth 0 \
-      -maxdepth 2 \
-      -type d \
-      -exec test -e '{}/.git' ';' \
-      -prune \
-      -print 2>/dev/null | sort -u
-  )
-
-  if [[ ${#repos[@]} -eq 0 ]]; then
-    pause_and_fail "tmux-sessionizer: no Git directories found"
-  fi
-
-  preview_script="${HOME}/.config/tmux/tmux-preview"
-  selected="$(
-    printf '%s\n' "${repos[@]}" |
-      fzf --prompt='rex session> ' --preview "$preview_script {}"
-  )" || exit 0
-
-  [[ -n "$selected" ]] || exit 0
-
-  if [[ ! -d "$selected" ]]; then
-    pause_and_fail "tmux-sessionizer: $selected not found"
-  fi
-
-  if [[ "$selected" != /* ]]; then
-    selected="$(cd "$selected" && pwd)"
-  fi
-
-  label="$(basename "$selected")"
-  if ! sessions_json="$(list_sessions_json)"; then
-    pause_and_fail "tmux-sessionizer: could not list Rex sessions (rex ls --json / rex session ls --json)"
-  fi
-  session_id="$(find_session_id "$sessions_json" "$label")"
-
-  if [[ -z "$session_id" ]]; then
-    if ! create_json="$(rex new "$label" --cwd "$selected" --json)"; then
-      pause_and_fail "tmux-sessionizer: rex new failed for '$label'"
+    candidates="$(jq -r '.sessions[] | [.session_id, (.label // .session_id)] | @tsv' <<<"$sessions_json")"
+    [[ -n "$candidates" ]] || exit 0
+    selected="$(printf '%s\n' "$candidates" | fzf \
+      --delimiter=$'\t' --with-nth=2.. --prompt='rex sessions> ' \
+      --preview 'env -u REX_BLOCK rex capture -s {1} --trim | tail -n 80' --preview-window=right:60%)" || exit 0
+    [[ -n "$selected" ]] || exit 0
+    session_id="${selected%%$'\t'*}"
+    label="${selected#*$'\t'}"
+  else
+    repo_file="${HOME}/.tmux-repo"
+    if [[ ! -f "$repo_file" ]]; then
+      pause_and_fail "tmux-sessionizer: $repo_file file not found"
     fi
-    session_id="$(jq -r '.session_id // empty' <<<"$create_json")"
-    if [[ -z "$session_id" ]]; then
-      if ! sessions_json="$(list_sessions_json)"; then
-        pause_and_fail "tmux-sessionizer: created session '$label' but could not list sessions"
+
+    roots=()
+    while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
+      line="$(trim "$raw_line")"
+      [[ -z "$line" || "$line" == \#* ]] && continue
+      path="$(expand_path "$line")"
+      if [[ -d "$path" ]]; then
+        roots+=("$path")
       fi
-      session_id="$(find_session_id "$sessions_json" "$label")"
+    done <"$repo_file"
+
+    if [[ ${#roots[@]} -eq 0 ]]; then
+      pause_and_fail "tmux-sessionizer: no existing directories listed in $repo_file"
     fi
+
+    repos=()
+    while IFS= read -r repo; do
+      [[ -n "$repo" ]] && repos+=("$repo")
+    done < <(
+      find "${roots[@]}" \
+        -mindepth 0 \
+        -maxdepth 2 \
+        -type d \
+        -exec test -e '{}/.git' ';' \
+        -prune \
+        -print 2>/dev/null | sort -u
+    )
+
+    if [[ ${#repos[@]} -eq 0 ]]; then
+      pause_and_fail "tmux-sessionizer: no Git directories found"
+    fi
+
+    preview_script="${HOME}/.config/tmux/tmux-preview"
+    selected="$(
+      printf '%s\n' "${repos[@]}" |
+        fzf --prompt='rex session> ' --preview "$preview_script {}"
+    )" || exit 0
+
+    [[ -n "$selected" ]] || exit 0
+
+    if [[ ! -d "$selected" ]]; then
+      pause_and_fail "tmux-sessionizer: $selected not found"
+    fi
+
+    if [[ "$selected" != /* ]]; then
+      selected="$(cd "$selected" && pwd)"
+    fi
+
+    label="$(basename "$selected")"
+    if ! sessions_json="$(list_sessions_json)"; then
+      pause_and_fail "tmux-sessionizer: could not list Rex sessions (rex ls --json / rex session ls --json)"
+    fi
+    session_id="$(find_session_id "$sessions_json" "$label")"
+
     if [[ -z "$session_id" ]]; then
-      pause_and_fail "tmux-sessionizer: created session '$label' but could not read its id
+      if ! create_json="$(rex new "$label" --cwd "$selected" --json)"; then
+        pause_and_fail "tmux-sessionizer: rex new failed for '$label'"
+      fi
+      session_id="$(jq -r '.session_id // empty' <<<"$create_json")"
+      if [[ -z "$session_id" ]]; then
+        if ! sessions_json="$(list_sessions_json)"; then
+          pause_and_fail "tmux-sessionizer: created session '$label' but could not list sessions"
+        fi
+        session_id="$(find_session_id "$sessions_json" "$label")"
+      fi
+      if [[ -z "$session_id" ]]; then
+        pause_and_fail "tmux-sessionizer: created session '$label' but could not read its id
 ${create_json}"
+      fi
     fi
   fi
 
