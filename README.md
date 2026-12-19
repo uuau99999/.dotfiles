@@ -11,7 +11,7 @@ macOS-focused development environment managed with **Nix** ([nix-darwin](https:/
 | Editor | Neovim (LazyVim), lazygit, [gitu](https://github.com/altsem/gitu), delta |
 | Terminal | Ghostty (primary), Kitty, WezTerm, Alacritty — [OpenMono Nerd](https://openmono.com) |
 | Multiplexer | tmux (prefix `C-q`) + [sesh](https://github.com/joshmedeski/sesh) / [herdr](https://herdr.dev) |
-| Window mgmt | AeroSpace + SketchyBar + Hammerspoon |
+| Window mgmt | Spaceman + SketchyBar + Hammerspoon (AeroSpace config kept, currently disabled) |
 | AI tooling | Claude Code & Codex configs/hooks via home-manager |
 
 ## Requirements
@@ -107,6 +107,7 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 │   ├── rex/                     # Rex terminal multiplexer config
 │   ├── sesh/                    # sesh session picker
 │   ├── sketchybar/              # Status bar items/plugins/helper
+│   ├── spaceman/                # Spaceman config.toml
 │   ├── ghostty/ kitty/ wezterm/ alacritty/
 │   ├── yazi/                    # File manager
 │   ├── zsh/                     # Writable ~/.zshrc template (sources HM file)
@@ -126,22 +127,29 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 
 ## Key bindings (cheat sheet)
 
-### AeroSpace
+### Spaceman
+
+Install is the Homebrew cask `anomaly-spaceman` (nix-darwin). Do **not** `brew install --cask spaceman` — that is a different Spaces menu-bar app. Config lives at `.config/spaceman/config.toml` and deploys to `~/Library/Application Support/Spaceman/config.toml`. After `darwin-rebuild switch`, grant Accessibility and run `open /Applications/Spaceman.app`. Pause any other tiling WM first.
+
+Named workspaces `A`–`Z` are left disabled so Hammerspoon `alt+letter` app launchers keep working. `alt+h/j/k/l` stay free for Rex panes/tabs and herdr tabs/agents.
 
 | Keys | Action |
 |------|--------|
-| `alt+1` | Workspace 1 — all non-Rex apps |
-| `alt+2` | Workspace 2 — Rex |
-| `alt+shift+1` | Move window to workspace 1 |
-| `alt+shift+2` | Move window to workspace 2 |
-| `alt+tab` | Back-and-forth between the last two workspaces |
-| `alt+shift+h/j/k/l` | Move window left/down/up/right |
-| `alt+ctrl+f` | Fullscreen |
-| `alt+ctrl+shift+f` | Toggle floating/tiling |
-| `alt+shift+r` | Resize mode |
-| `alt+shift+;` | Service mode |
+| `alt+1` … `alt+9`, `alt+0` | Switch to workspace 1 … 10 |
+| `alt+shift+1` … `alt+shift+0` | Move focused window to workspace 1 … 10 |
+| `alt+tab` | Focus the previously focused workspace |
+| `alt+ctrl+h/j/k/l` | Focus tile left/down/up/right |
+| `alt+shift+h/j/k/l` | Move or nest the focused tile |
+| `alt+ctrl+f` / `alt+shift+f` | Toggle workspace Fullscreen Layout |
+| `alt+ctrl+shift+f` / `alt+shift+space` | Float or retile the focused window |
+| `alt+/` | Flip the root split axis |
+| `alt+-` / `alt+=` | Shrink or grow the focused tile |
 
-There are only two persistent workspaces (AeroSpace 0.21, `config-version = 2`). Workspace **1** holds every app except Rex; all of its windows are floating, so they may overlap and stack. Workspace **2** holds Rex, tiled. Routing is first-match: `com.superlogical.rex` → workspace 2, then a catch-all rule floats everything else on workspace 1. `alt+h/j/k/l` are deliberately **not** bound by AeroSpace; they belong to Rex panes and tabs.
+The previous AeroSpace two-workspace layout (everything floating on 1, Rex tiled on 2) is **not** recreated. AeroSpace remains in-repo but disabled.
+
+### AeroSpace (disabled)
+
+AeroSpace config is still in `nix/apps/aerospace.nix`, but the Homebrew cask and `home-darwin.nix` import are commented out. The last enabled layout used two persistent workspaces: **1** for every app except Rex (floating), **2** for Rex (tiled). Keys were `alt+1`/`alt+2`, `alt+shift+1`/`alt+shift+2`, `alt+tab`, `alt+shift+h/j/k/l`, `alt+ctrl+f`, `alt+ctrl+shift+f`, `alt+shift+r`, `alt+shift+;`. `alt+h/j/k/l` were unbound for Rex.
 
 ### Hammerspoon app launchers
 
@@ -160,7 +168,7 @@ There are only two persistent workspaces (AeroSpace 0.21, `config-version = 2`).
 | `alt+D` | WeChat DevTools |
 | `alt+E` | Simulator |
 
-Auto-resize on app launch (Raycast `alt+m`) is currently disabled because AeroSpace manages window placement; see `autoResizeOnLaunch` in `.hammerspoon/init.lua`.
+Hammerspoon stays in place for app launchers and input-method switching. Auto-resize on app launch (Raycast `alt+m`) is currently disabled; see `autoResizeOnLaunch` in `.hammerspoon/init.lua`.
 
 ### tmux
 
@@ -248,7 +256,7 @@ Typing `file.md` or `file.markdown` in zsh opens it with `mdd`.
    - `darwinConfigurations.dev` — macOS (nix-darwin + home-manager)
 3. `darwin.nix` — dock/finder defaults, Touch ID sudo, Homebrew casks/brews, binary caches (Tsinghua mirror + cache.nixos.org).
 4. `home.nix` — shared CLI tools and imports under `nix/apps/`.
-5. `home-darwin.nix` — AeroSpace, SketchyBar, Hammerspoon, fonts (yabai available but secondary).
+5. `home-darwin.nix` — SketchyBar, Hammerspoon, Spaceman, fonts (yabai config present; AeroSpace and skhd commented out).
 
 ### Terminal font
 
@@ -293,8 +301,12 @@ LazyVim-based setup under `.config/nvim/`. Deployed pieces: `init.lua`, `lua/`, 
 | herdr Floax missing on a new machine | `rustup update stable` if rustc is below 1.88, then `CC=/usr/bin/clang herdr plugin install Tyru5/herdr-floax --ref d6b283110c2e455fb3782595549895a840585e2b --yes`. Nix `gcc` as `cc` fails with `library not found for -liconv`. Plugin starts on the next Herdr server start; `prefix+m` needs a config rebuild. |
 | herdr Terminal Browser missing on a new machine | `herdr plugin install zenbu-labs/terminal-browser/herdr-plugin --ref v0.9.0 --yes`. Plugin build installs the CLI to `~/.local/bin` (needs Ghostty/Kitty graphics). `prefix+u` needs a config rebuild; plugin starts on the next Herdr server start. |
 | herdr CLI says `protocol_mismatch` / Auto Title not renaming | Homebrew upgraded the binary, but the old server is still running. `herdr server stop` then reattach with `herdr` (this exits pane processes; supported agents resume). After that, `prefix+a` restarts Auto Title without another server stop. |
-| SketchyBar missing | Installed via Homebrew (`FelixKratz/formulae/sketchybar`); AeroSpace starts it on login. |
-| SketchyBar shows no workspace items | If SketchyBar was already running while AeroSpace was stopped, `spaces.sh` ran without an AeroSpace server. Run `sketchybar --reload` after AeroSpace is up. |
+| SketchyBar missing | Installed via Homebrew (`FelixKratz/formulae/sketchybar`). AeroSpace used to start it on login; start SketchyBar yourself if AeroSpace stays disabled. |
+| SketchyBar shows no workspace items | Workspace scripts still call `aerospace`. They will not list Spaceman workspaces until rewritten. If AeroSpace is re-enabled and SketchyBar started first, run `sketchybar --reload`. |
+| Spaceman missing or wrong app | Rebuild so nix-darwin installs cask `anomaly-spaceman`. Confirm `defaults read /Applications/Spaceman.app/Contents/Info CFBundleIdentifier` is `anomaly.spaceman`. Bare `spaceman` is a different app. |
+| Spaceman Settings cannot save | `config.toml` is a read-only home-manager symlink. Edit `.config/spaceman/config.toml` in this repo and rebuild. |
+| Spaceman steals `alt+A` / `alt+C` / … | A named workspace letter was enabled. Remove `[[workspaces]]` / `route` entries for `A`–`Z` so Hammerspoon launchers keep those chords. |
+| Two window managers fighting | Pause or quit AeroSpace / yabai before opening Spaceman (`aerospace enable off`, `yabai --stop-service`). |
 | tmux plugins missing | Open tmux and run `prefix + I`. |
 
 ## Contributing / personalizing

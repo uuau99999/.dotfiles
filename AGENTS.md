@@ -51,7 +51,7 @@ cd ~/.dotfiles && stow .
 │   ├── home.nix               # shared packages + imports
 │   ├── home-darwin.nix        # macOS-only app modules
 │   ├── apps/                  # zsh, nvim, tmux, git, claude-code, codex,
-│   │                          # herdr, sesh, aerospace, hammerspoon,
+│   │                          # herdr, sesh, aerospace, hammerspoon, spaceman,
 │   │                          # sketchybar, fonts, uv/pipx-packages, ...
 │   ├── programs/              # custom package wrappers (sketchybar font, OpenMono Nerd, …)
 │   └── assets/fonts/          # private fonts (Ioskeley Mono); OpenMono Nerd is fetched, not vendored
@@ -61,6 +61,7 @@ cd ~/.dotfiles && stow .
 │   ├── herdr/
 │   ├── sesh/
 │   ├── sketchybar/
+│   ├── spaceman/              # Spaceman config.toml (deployed to Application Support)
 │   ├── ghostty/ kitty/ wezterm/ alacritty/
 │   ├── yazi/
 │   ├── zsh/                   # writable ~/.zshrc template (sources HM file)
@@ -92,7 +93,7 @@ cd ~/.dotfiles && stow .
    - Extra flake inputs: `gitu` (`github:altsem/gitu`) → exposed as `gituPackage` in specialArgs
 3. **`darwin.nix`** — dock/finder, hide menu bar, Touch ID for sudo, Homebrew casks/brews, substituters (incl. gitu.cachix.org)
 4. **`home.nix`** — CLI packages (`eza`, `bat`, `fd`, `ripgrep`, `fnm`, `go`, `uv`, `pipx`, `television`, `gitu`, …) and shared `home.file`
-5. **`home-darwin.nix`** — AeroSpace, SketchyBar, Hammerspoon, fonts; yabai module present, skhd commented out
+5. **`home-darwin.nix`** — SketchyBar, Hammerspoon, Spaceman, fonts; yabai module present; AeroSpace and skhd commented out
 
 ### Where configs are managed
 
@@ -107,8 +108,9 @@ cd ~/.dotfiles && stow .
 | Codex hook scripts | `nix/apps/codex.nix` → `~/.codex/hooks/*.py`; `hooks.json` is not a `home.file` |
 | herdr | `nix/apps/herdr.nix` → `.config/herdr/` (GitHub plugins stay in `~/.config/herdr/plugins/`, not HM) |
 | sesh | `nix/apps/sesh.nix` → `.config/sesh/` |
-| AeroSpace TOML | `nix/apps/aerospace.nix` (inline) |
+| AeroSpace TOML | `nix/apps/aerospace.nix` (inline; module currently commented out) |
 | Hammerspoon | `nix/apps/hammerspoon.nix` → `.hammerspoon/` |
+| Spaceman | Homebrew cask `anomaly-spaceman` in `darwin.nix`; `nix/apps/spaceman.nix` → `~/Library/Application Support/Spaceman/config.toml` from `.config/spaceman/config.toml` |
 | SketchyBar | `nix/apps/sketchybar.nix` → `.config/sketchybar/` |
 | Terminals (ghostty/kitty/wezterm) | `home.nix` `home.file` |
 | OpenMono Nerd (terminal font) | `nix/programs/openmono-nerd.nix` → `home.packages`; macOS copy to `~/Library/Fonts` in `nix/apps/fonts.nix` |
@@ -164,6 +166,7 @@ cd ~/.dotfiles && stow .
 
 ### AeroSpace
 
+- Currently disabled: Homebrew cask and `home-darwin.nix` import are commented out. Config remains in-repo for rollback.
 - Config generated inline in `nix/apps/aerospace.nix`; targets AeroSpace 0.21 (`config-version = 2`, persistent workspaces `1`/`2`)
 - Two-workspace model: workspace 1 = every app except Rex, all floating (overlap allowed); workspace 2 = Rex, tiled
 - `on-window-detected` is first-match: `com.superlogical.rex` → workspace 2, then a catch-all floats everything else on workspace 1
@@ -173,9 +176,24 @@ cd ~/.dotfiles && stow .
 
 ### Hammerspoon
 
+- Keep `.hammerspoon/` intact. Spaceman does not replace these bindings.
 - `alt+A` Cursor, `alt+B` Brave, `alt+C` Chrome, `alt+I`/`alt+R` Rex, `alt+W` WeCom, `alt+S` Spotify, `alt+Q` QQMusic, `alt+Y` YouTube Music, `alt+N` Notes, `alt+Z` Telegram, `alt+D` WeChat DevTools, `alt+E` Simulator
-- Auto input method switching (`input-source.lua`)
-- Auto-resize on app launch via Raycast `alt+m` is currently disabled (`autoResizeOnLaunch = false` in `init.lua`) because AeroSpace manages window placement and it added switching lag
+- Auto input method switching (`input-source.lua`); `ctrl+cmd+.` shows focused app path / name / IME
+- Auto-resize on app launch via Raycast `alt+m` is currently disabled (`autoResizeOnLaunch = false` in `init.lua`) because a window manager can place windows and it added switching lag
+- Do not enable Spaceman named workspaces `A`–`Z`: those register `Option+letter` and would steal the Hammerspoon launchers
+
+### Spaceman
+
+- macOS tiling WM from [anomalyco/spaceman](https://github.com/anomalyco/spaceman). Apple silicon, macOS 14+. Not in nixpkgs; installed as Homebrew cask `anomaly-spaceman` (never bare `spaceman`, which is a different Spaces utility)
+- Config source: `.config/spaceman/config.toml`. Deployed read-only to `~/Library/Application Support/Spaceman/config.toml`. Settings and `spaceman config set` cannot write the symlink; edit in-repo and rebuild
+- After rebuild: grant Accessibility, then `open /Applications/Spaceman.app`. Confirm bundle id `anomaly.spaceman`
+- Do not run Spaceman together with AeroSpace, yabai, or another tiling WM. AeroSpace cask/module and yabai brew stay disabled; yabai config files may still be deployed
+- Named workspaces `A`–`Z` stay off so Hammerspoon `alt+letter` launchers keep working
+- `alt+h/j/k/l` are unbound in Spaceman (`"none"`) because Rex and herdr use them. Directional focus is `alt+ctrl+h/j/k/l`. `alt+shift+h/j/k/l` still move tiles
+- Extra chords aligned with the old AeroSpace bindings: `alt+ctrl+f` fullscreen layout, `alt+ctrl+shift+f` float/retile
+- Default numbered workspaces remain `alt+1`…`alt+0` / `alt+shift+1`…`alt+shift+0`; `alt+tab` is back-and-forth
+- Spotify and QQ Music float via `[[rules]]`. SketchyBar workspace items still call AeroSpace and will not track Spaceman until those scripts are rewritten
+- Validate: `spaceman config-check "$HOME/Library/Application Support/Spaceman/config.toml"`
 
 ### Shell aliases (from `zsh.nix`)
 
@@ -289,7 +307,7 @@ Edit `system.defaults` in `darwin.nix`.
 - Hand-edit live HM symlinks under `~` for managed files
 - Manage `~/.zshrc` via `home.file` / `programs.zsh` output — it must stay a writable regular file that sources `~/.zshrc.home-manager`
 - Remove `--impure` from documented commands
-- Assume Linux has AeroSpace / SketchyBar / Hammerspoon modules applied (they are darwin-only)
+- Assume Linux has AeroSpace / SketchyBar / Hammerspoon / Spaceman modules applied (they are darwin-only)
 - Ship structural/workflow changes without checking AGENTS.md / README.md
 
 ## Verification checklist

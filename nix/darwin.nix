@@ -45,6 +45,8 @@ in
     "kitty"
     "wezterm"
     # "nikitabobko/tap/aerospace"  # disabled: poor experience
+    # Official Homebrew Cask token. Bare "spaceman" is a different app.
+    "anomaly-spaceman"
     "ghostty"
   ];
 

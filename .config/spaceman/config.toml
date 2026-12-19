@@ -1,0 +1,69 @@
+# Spaceman configuration (schema version 1).
+# Live path: ~/Library/Application Support/Spaceman/config.toml
+# Deployed as a read-only home-manager symlink. Edit this file in the repo,
+# then run darwin-rebuild switch. Settings and `spaceman config set` cannot
+# write through the symlink.
+#
+# Named workspaces A-Z stay disabled on purpose: enabling a letter registers
+# Option+letter / Option+Shift+letter and would steal Hammerspoon app launchers
+# (alt+A Cursor, alt+C Chrome, alt+R Rex, ...).
+#
+# Validate after install:
+#   spaceman config-check "$HOME/Library/Application Support/Spaceman/config.toml"
+
+version = 1
+
+[settings]
+hud = true
+hud_style = "icons"
+hud_position = "bottom"
+layout = "dwindle"
+update_channel = "stable"
+mouse_follows_focus = "off"
+trackpad_swipe = true
+trackpad_swipe_fingers = 3
+menu_bar_icon = "full"
+pause_on_builtin_display = false
+per_display_workspaces = false
+float_new_windows = false
+single_window_max_width = 0
+single_window_max_height = 0
+
+[settings.gaps]
+inner = 8
+outer = 8
+
+# Keep media players floating, matching the old yabai manage=off list.
+# Other yabai unmanaged apps (Finder, Preview, Terminal, WeCom, ...) tile
+# here so Spaceman can actually arrange them.
+[[rules]]
+bundle_id = "com.spotify.client"
+action = "float"
+
+[[rules]]
+bundle_id = "com.tencent.QQMusicMac"
+action = "float"
+
+[shortcuts]
+defaults = true
+modifier = "alt"
+option_click_keep_visible = true
+
+[shortcuts.bindings]
+# Rex binds alt+h/l (panes) and alt+j/k (tabs). herdr binds the same chords
+# for tabs and agents. Unbind Spaceman's default directional focus so those
+# keys still reach the focused terminal.
+"alt+h" = "none"
+"alt+j" = "none"
+"alt+k" = "none"
+"alt+l" = "none"
+
+# Directional focus without taking the Rex / herdr chords.
+"alt+ctrl+h" = "focus left"
+"alt+ctrl+j" = "focus down"
+"alt+ctrl+k" = "focus up"
+"alt+ctrl+l" = "focus right"
+
+# Previous AeroSpace chords that do not collide with Hammerspoon or Rex.
+"alt+ctrl+f" = "fullscreen"
+"alt+ctrl+shift+f" = "float"
