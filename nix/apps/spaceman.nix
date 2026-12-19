@@ -1,16 +1,15 @@
-{...}:
+{ lib, ... }:
 {
-  # Spaceman tiling window manager config.
-  # Live path is the upstream default, not ~/.config/spaceman:
-  #   ~/Library/Application Support/Spaceman/config.toml
-  #
-  # The file is a read-only symlink. Spaceman Settings and
-  # `spaceman config set` cannot write it; edit .config/spaceman/config.toml
-  # in this repo and rebuild.
-  #
-  # The app itself is installed by nix-darwin Homebrew
-  # (`anomaly-spaceman` in darwin.nix). Do not install the unrelated
-  # `spaceman` cask (Jaysce's Spaces menu-bar utility).
-  home.file."Library/Application Support/Spaceman/config.toml".source =
-    ../../.config/spaceman/config.toml;
+  # linkGeneration removes the old home.file symlink before we seed the file.
+  # Keep the live file writable for Settings and preserve local rules on rebuild.
+  home.activation.writableSpacemanConfig = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+    (
+      configDir="$HOME/Library/Application Support/Spaceman"
+      configFile="$configDir/config.toml"
+      if [ ! -e "$configFile" ] && [ ! -L "$configFile" ]; then
+        run mkdir -p "$configDir"
+        run install -m 600 ${../../.config/spaceman/config.toml} "$configFile"
+      fi
+    )
+  '';
 }

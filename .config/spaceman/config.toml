@@ -1,8 +1,6 @@
 # Spaceman configuration (schema version 1).
 # Live path: ~/Library/Application Support/Spaceman/config.toml
-# Deployed as a read-only home-manager symlink. Edit this file in the repo,
-# then run darwin-rebuild switch. Settings and `spaceman config set` cannot
-# write through the symlink.
+# Home Manager seeds a writable file once. Later rebuilds preserve GUI edits.
 #
 # Named workspaces A-Z stay disabled on purpose: enabling a letter registers
 # Option+letter / Option+Shift+letter and would steal Hammerspoon app launchers
@@ -45,18 +43,45 @@ bundle_id = "com.tencent.QQMusicMac"
 action = "float"
 
 [shortcuts]
-defaults = true
+defaults = false
 modifier = "alt"
 option_click_keep_visible = true
 
 [shortcuts.bindings]
-# Rex binds alt+h/l (panes) and alt+j/k (tabs). herdr binds the same chords
-# for tabs and agents. Unbind Spaceman's default directional focus so those
-# keys still reach the focused terminal.
-"alt+h" = "none"
-"alt+j" = "none"
-"alt+k" = "none"
-"alt+l" = "none"
+# Explicit bindings keep plain Alt+letters available to other apps.
+"alt+1" = "switch 1"
+"alt+2" = "switch 2"
+"alt+3" = "switch 3"
+"alt+4" = "switch 4"
+"alt+5" = "switch 5"
+"alt+6" = "switch 6"
+"alt+7" = "switch 7"
+"alt+8" = "switch 8"
+"alt+9" = "switch 9"
+"alt+0" = "switch 10"
+
+"alt+shift+1" = "move 1"
+"alt+shift+2" = "move 2"
+"alt+shift+3" = "move 3"
+"alt+shift+4" = "move 4"
+"alt+shift+5" = "move 5"
+"alt+shift+6" = "move 6"
+"alt+shift+7" = "move 7"
+"alt+shift+8" = "move 8"
+"alt+shift+9" = "move 9"
+"alt+shift+0" = "move 10"
+
+"alt+tab" = "back-and-forth"
+"alt+/" = "layout"
+"alt+-" = "resize shrink"
+"alt+=" = "resize grow"
+"alt+shift+space" = "float"
+"alt+shift+f" = "fullscreen"
+
+"alt+shift+h" = "move-direction left"
+"alt+shift+j" = "move-direction down"
+"alt+shift+k" = "move-direction up"
+"alt+shift+l" = "move-direction right"
 
 # Directional focus without taking the Rex / herdr chords.
 "alt+ctrl+h" = "focus left"
@@ -64,6 +89,6 @@ option_click_keep_visible = true
 "alt+ctrl+k" = "focus up"
 "alt+ctrl+l" = "focus right"
 
-# Previous AeroSpace chords that do not collide with Hammerspoon or Rex.
+# Layout shortcuts that do not collide with Hammerspoon or Rex.
 "alt+ctrl+f" = "fullscreen"
 "alt+ctrl+shift+f" = "float"

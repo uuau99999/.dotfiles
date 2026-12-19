@@ -56,7 +56,7 @@ end)
 -- 	hs.execute("tmux neww ~/.config/tmux/tmux-clear", true)
 -- end)
 
--- Auto-resize on app launch is temporarily disabled. AeroSpace now places and
+-- Auto-resize on app launch is temporarily disabled. Spaceman now places and
 -- focuses windows itself, and sending alt+m to Raycast on every launch adds
 -- latency to workspace switches. Flip this to true to restore the old behavior.
 local autoResizeOnLaunch = false
