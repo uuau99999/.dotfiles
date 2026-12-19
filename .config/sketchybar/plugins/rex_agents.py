@@ -118,14 +118,14 @@ def shorten(text, limit):
     return text
 
 
-def conversation(title, session, record):
+def conversation(title, session, record, limit=48, fallback="暂无对话标题"):
     # Codex rotates a braille prefix and appends the project to its OSC title.
     title = re.sub(r"^[\u2800-\u28ff]\s*", "", clean(title))
     if session and title.endswith(" | " + session):
         title = title[:-(len(session) + 3)].rstrip()
     if title.casefold() in ("", session.casefold(), record["app"].casefold()):
         title = clean(record.get("title"))
-    return shorten(title, 48) or "暂无对话标题"
+    return shorten(title or fallback, limit)
 
 
 def stamp(record):
@@ -357,7 +357,15 @@ class Island:
                 # SketchyBar measures ink bounds, even with a monospaced font.
                 # Anchor the text first and reserve the widest spinner frame.
                 label += " " + marker
-                width = str(100 + 8 * (len(label) - 7))
+            # Reserve space for the timer, spinner and rotation counter first.
+            # Count wide characters separately so CJK titles fit the same bar.
+            status_units = sum(2 if east_asian_width(c) in "WF" else 1 for c in label)
+            session = self.panes.get(current, "")
+            title = conversation(self.titles.get(current), session, r,
+                                 limit=min(26, max(8, 34 - status_units)),
+                                 fallback=session or r["app"])
+            label = f"{title}  {label}"
+            width = str(44 + sum(13 if east_asian_width(c) in "WF" else 8 for c in label))
         for i in range(ROWS):
             name, detail = f"rex.row.{i}", f"rex.title.{i}"
             if i >= len(ids):
@@ -378,7 +386,7 @@ class Island:
                             "icon.color=" + ACCENTS.get(r["app"], accent(r)),
                             "label.color=" + accent(r), "label=" + header)
             fields[detail] = (*common, "label.color=0xffcad3f5", "label=" + title)
-        font = "OpenMono Nerd:Bold:13.0" if width else "SF Pro:Semibold:12.0"
+        font = "OpenMono Nerd:Bold:13.0" if current else "SF Pro:Semibold:12.0"
         if width is None:
             # Numeric endpoints allow SketchyBar to interpolate the capsule.
             units = sum(2 if east_asian_width(c) in "WF" else 1 for c in label)
