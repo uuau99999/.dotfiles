@@ -147,7 +147,9 @@ Spaceman uses explicit bindings only (`defaults = false`). Named workspaces `A`â
 
 ### SketchyBar workspaces
 
-SketchyBar runs on the main display. Each numbered item shows one icon per tiled or floating window. The current workspace stays highlighted even when empty. Click a number to switch. The label `0` selects workspace 10. Rex uses the terminal glyph and Codex uses the OpenAI glyph.
+SketchyBar runs on the main display. The song and cover appear between the Apple menu and the workspace numbers. Each numbered item shows one icon per tiled or floating window. The current workspace stays highlighted even when empty. Click a number to switch. The label `0` selects workspace 10. Rex uses the terminal glyph and Codex uses the OpenAI glyph.
+
+The music controls open for three seconds when playback starts or the song changes. Hover over the song, cover, or controls to keep them open. The button shows the next action. Homebrew supplies `media-control` for playback state and `nowplaying-cli` for metadata.
 
 Spaceman assigns all ten workspaces to `main` with `per_display_workspaces = false`. Existing writable configs need a one-time update for this routing. Run `spaceman config set per_display_workspaces false` followed by `for i in {1..10}; do spaceman workspaces assign "$i" main; done` in zsh. Check with `spaceman workspaces list`. After rebuilding, run `sketchybar --reload`.
 
@@ -302,6 +304,7 @@ LazyVim-based setup under `.config/nvim/`. Deployed pieces: `init.lua`, `lua/`, 
 | herdr Terminal Browser missing on a new machine | `herdr plugin install zenbu-labs/terminal-browser/herdr-plugin --ref v0.9.0 --yes`. Plugin build installs the CLI to `~/.local/bin` (needs Ghostty/Kitty graphics). `prefix+u` needs a config rebuild; plugin starts on the next Herdr server start. |
 | herdr CLI says `protocol_mismatch` / Auto Title not renaming | Homebrew upgraded the binary, but the old server is still running. `herdr server stop` then reattach with `herdr` (this exits pane processes; supported agents resume). After that, `prefix+a` restarts Auto Title without another server stop. |
 | SketchyBar missing | Installed via Homebrew (`FelixKratz/formulae/sketchybar`). Start it with `brew services start sketchybar`. |
+| SketchyBar music missing | The media widget uses Homebrew `nowplaying-cli` from nix-darwin. If `nowplaying-cli get title` returns `null` during playback on macOS 26, upgrade with `brew upgrade nowplaying-cli` (tested with 2.1.0). |
 | Spaceman missing or wrong app | Rebuild so nix-darwin installs cask `anomaly-spaceman`. Confirm `defaults read /Applications/Spaceman.app/Contents/Info CFBundleIdentifier` is `anomaly.spaceman`. Bare `spaceman` is a different app. |
 | Spaceman Settings cannot save | Rebuild once to migrate the old Home Manager symlink to a writable file. Check that `test -w "$HOME/Library/Application Support/Spaceman/config.toml"` succeeds. |
 | Two window managers fighting | Pause or quit AeroSpace / yabai before opening Spaceman (`aerospace enable off`, `yabai --stop-service`). |

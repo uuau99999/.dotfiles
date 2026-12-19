@@ -182,7 +182,9 @@ cd ~/.dotfiles && stow .
 - Layout shortcuts: `alt+ctrl+f` fullscreen layout, `alt+ctrl+shift+f` float/retile
 - Explicit numbered workspace shortcuts remain `alt+1`…`alt+0` / `alt+shift+1`…`alt+shift+0`; `alt+tab` is back-and-forth
 - Spotify and QQ Music float via `[[rules]]`. Keep workspaces 1–10 assigned to `main` with `per_display_workspaces = false`. Update both the template and existing writable config when changing routing
-- SketchyBar uses `display=main`. Source `items/spaceman.sh` after the Apple item. `plugins/spaceman.py` polls `spaceman ctl debug` once per second and on events, supplements live windows with bound slots and floating entries from Spaceman’s `workspace-state.json` (0.3.11 omits parked tiles from debug), selects the main display by ID, and caches state in `~/Library/Caches/sketchybar-spaceman`. Use ordinary items, independent of macOS Spaces. Verify with `sketchybar --query spaceman.1` and `spaceman workspaces list`
+- SketchyBar uses `display=main`. Keep the left items in order: Apple, media, Spaceman, front app. `plugins/spaceman.py` polls `spaceman ctl debug` once per second and on events, supplements live windows with bound slots and floating entries from Spaceman’s `workspace-state.json` (0.3.11 omits parked tiles from debug), selects the main display by ID, and caches state in `~/Library/Caches/sketchybar-spaceman`. Use ordinary items, independent of macOS Spaces. Verify with `sketchybar --query spaceman.1` and `spaceman workspaces list`
+- `media.play` polls `media-control get` once per second. Use the `playing` boolean for the action icon. Keep the hover handlers on the song, cover and all popup buttons.
+- SketchyBar metadata polling depends on Homebrew `nowplaying-cli` in `nix/darwin.nix`. Version 2.1.0 works on macOS 26.5.1. Version 1.2.1 returned null during playback.
 - Validate: `spaceman config-check "$HOME/Library/Application Support/Spaceman/config.toml"`
 
 ### Shell aliases (from `zsh.nix`)
