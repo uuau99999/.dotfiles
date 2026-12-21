@@ -198,6 +198,19 @@ def agent(records):
         return min(choices, key=lambda r: (ORDER.index(r["state"]), stamp(r)))
 
 
+def process_agent(data):
+    # Cursor's "agent" launcher runs a private Node binary. Never match bare agent/node.
+    for proc in [data.get("foreground"), *(data.get("ancestors") or [])]:
+        if not proc or not proc.get("pid"):
+            continue
+        names = {Path(proc.get(k) or "").name for k in ("name", "invoked_path", "argv0")}
+        path = proc.get("path") or ""
+        if "cursor-agent" in names or "/cursor-agent/versions/" in path:
+            return "Cursor", proc["pid"]
+        if names & {"grok", "grok-build"} or "/.grok/downloads/grok-" in path:
+            return "Grok", proc["pid"]
+
+
 def describe(r, now):
     seconds = max(0, int(now - r["since"]))
     elapsed = f"{seconds // 60:02}:{seconds % 60:02}"
@@ -220,6 +233,7 @@ class Island:
         self.activities = {}
         self.last_messages = {}
         self.records = {}
+        self.fallback = {}
         self.agents = {}
         self.progress = {}
         self.last = {}
@@ -241,8 +255,19 @@ class Island:
         self.connected = False
         self.completion_until = 0
 
+    def process(self, block, data):
+        match = process_agent(data)
+        if not match:
+            self.fallback.pop(block, None)
+        elif self.fallback.get(block, {}).get("owner") != match:
+            self.fallback[block] = dict(app=match[0], owner=match, id=match, state="idle")
+
     def refresh(self, block):
         r = agent(self.records.get(block, {}).values())
+        if r:
+            self.fallback.pop(block, None)
+        elif block in self.fallback:
+            r = self.fallback[block].copy()
         old = self.agents.get(block, {})
         if not r or r["state"] not in ACTIVE or old.get("app") != r["app"] or old.get("owner") != r.get("owner"):
             self.activities.pop(block, None)
@@ -292,6 +317,11 @@ class Island:
                 except subprocess.CalledProcessError:
                     continue
                 self.records[bid] = {r.get("id", ""): r for r in rows["records"]}
+                if not agent(rows["records"]):
+                    try:
+                        self.process(bid, json.loads(rex("block", "call", "process", "-s", bid, "-b", bid)))
+                    except subprocess.CalledProcessError:
+                        pass
                 self.refresh(bid)
                 if bid in self.agents:
                     try:
@@ -301,6 +331,7 @@ class Island:
                         pass
         for bid in self.records.keys() - panes.keys():
             del self.records[bid]
+            self.fallback.pop(bid, None)
             self.refresh(bid)
         self.panes = panes
         self.connected = True
@@ -312,12 +343,14 @@ class Island:
         if name == "title_changed" and bid in self.agents:
             self.titles[bid] = payload["payload"].get("title")
             return
-        if not bid or name not in ("program_status_changed", "program_status_removed", "progress_report"):
+        if not bid or name not in ("program_status_changed", "program_status_removed", "progress_report", "process_changed"):
             return
         data = payload["payload"]
         was_agent = bid in self.agents
         records = self.records.setdefault(bid, {})
-        if name == "program_status_changed":
+        if name == "process_changed":
+            self.process(bid, data)
+        elif name == "program_status_changed":
             records[data.get("id", "")] = data["record"]
         elif name == "program_status_removed":
             for key in data["ids"]:
@@ -329,6 +362,20 @@ class Island:
 
     def activity(self, msg):
         bid = msg["block"]
+        fallback = self.fallback.get(bid)
+        if fallback and fallback["app"] == msg["app"]:
+            event, session = msg["event"], msg["session"]
+            if event == "UserPromptSubmit" or (event == "PreToolUse" and msg["app"] == "Grok"):
+                if event == "UserPromptSubmit" or fallback["state"] != "working":
+                    self.activities.pop(bid, None)
+                    self.last_messages.pop(bid, None)
+                    fallback.update(state="working", session=session)
+                    self.refresh(bid)
+            elif event == "Stop" and fallback.get("session") == session:
+                fallback.update(state="done", session=None)
+                self.refresh(bid)
+            if fallback.get("session") != session:
+                return
         agent = self.agents.get(bid)
         if not agent or agent["app"] != msg["app"] or agent["state"] not in ACTIVE:
             return

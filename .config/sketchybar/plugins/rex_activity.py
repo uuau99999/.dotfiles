@@ -12,7 +12,9 @@ EVENTS = ("PreToolUse", "PostToolUse", "Stop")
 
 
 # Never register permission or private thought hooks.
-CURSOR = ("afterAgentResponse", "stop")
+CURSOR = {"beforeSubmitPrompt": "UserPromptSubmit", "afterAgentResponse": "PreToolUse",
+          "stop": "Stop"}
+GROK = (*EVENTS, "UserPromptSubmit")
 CLIENTS = {"Codex": ".codex/hooks.json", "Claude": ".claude/settings.json",
            "Grok": ".grok/hooks/rex-activity.json", "Cursor": ".cursor/hooks.json"}
 
@@ -117,23 +119,25 @@ def report(app):
     if app == "Cursor":
         if event not in CURSOR:
             return
-        event = "Stop" if event == "stop" else "PreToolUse"
+        event = CURSOR[event]
     if app == "Grok":
         session = session or os.getenv("GROK_SESSION_ID")
         event = event or os.getenv("GROK_HOOK_EVENT")
-        event = {e.lower(): e for e in EVENTS}.get(event.replace("_", "").lower(), event)
-    if event not in EVENTS or not session or data.get("agent_id") or data.get("parent_session_id"):
+        event = {e.lower(): e for e in GROK}.get(event.replace("_", "").lower(), event)
+    allowed = GROK if app in ("Grok", "Cursor") else EVENTS
+    if event not in allowed or not session or data.get("agent_id") or data.get("parent_session_id"):
         return
     msg = dict(block=block, app=app, session=session, event=event,
                call=data.get("tool_use_id") or data.get("toolUseId", ""))
-    if event != "Stop":
+    if event not in ("Stop", "UserPromptSubmit"):
         if app in ("Cursor", "OpenCode"):
             preview = excerpt(data.get("text"))
         else:
             preview = transcript(app, session, data)
-        if not preview:
+        if preview:
+            msg["activity"] = preview
+        elif app != "Grok":
             return
-        msg["activity"] = preview
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
         client.setblocking(False)
         client.sendto(json.dumps(msg, ensure_ascii=False).encode(), SOCK)
@@ -191,7 +195,7 @@ def register_hooks(settings, app):
                 hooks[key] = [h for h in hooks[key] if not owned(h)]
                 if not hooks[key]:
                     del hooks[key]
-    for event in (CURSOR if app == "Cursor" else EVENTS):
+    for event in {"Cursor": CURSOR, "Grok": GROK}.get(app, EVENTS):
         groups = hooks.setdefault(event, [])
         entries = groups if app == "Cursor" else [h for group in groups for h in group["hooks"]]
         existing = [h for h in entries if owned(h)]
