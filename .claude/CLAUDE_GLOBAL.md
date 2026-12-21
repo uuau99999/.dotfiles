@@ -94,3 +94,7 @@
 - **Go projects**: always run `goimports` and `go build` after proto changes
 - **TypeScript/Vue projects**: run `oxlint` and type-check after changes
 - Always verify builds pass before committing
+
+## Rex task titles
+
+@~/.config/rex/title-rule.md

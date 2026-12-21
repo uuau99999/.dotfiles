@@ -12,7 +12,7 @@ EVENTS = ("PreToolUse", "PostToolUse", "Stop")
 
 
 # Never register permission or private thought hooks.
-CURSOR = {"beforeSubmitPrompt": "UserPromptSubmit", "afterAgentResponse": "PreToolUse",
+CURSOR = {"sessionStart": "SessionStart", "beforeSubmitPrompt": "UserPromptSubmit", "afterAgentResponse": "PreToolUse",
           "preToolUse": "CursorTool", "postToolUse": "CursorTool", "stop": "Stop"}
 GROK = (*EVENTS, "UserPromptSubmit")
 CLIENTS = {"Codex": ".codex/hooks.json", "Claude": ".claude/settings.json",
@@ -128,9 +128,20 @@ def transcript(app, session, data):
     return ""
 
 
+def cursor_title_context(data):
+    if data.get("is_background_agent") or data.get("agent_id") or data.get("parent_session_id"):
+        return
+    try:
+        rule = (Path.home() / ".config/rex/title-rule.md").read_text().strip()
+    except (OSError, UnicodeError):
+        return
+    if rule:
+        return {"additional_context": "Rex terminal: REX_BLOCK is set. " + rule}
+
+
 def report(app):
     block = os.getenv("REX_BLOCK")
-    if not block or not os.path.exists(SOCK):
+    if not block or (app != "Cursor" and not os.path.exists(SOCK)):
         return
     data = json.load(sys.stdin)
     # Grok also discovers Claude and Cursor hooks. Only its own entry reports.
@@ -139,8 +150,21 @@ def report(app):
     event = data.get("hook_event_name") or data.get("hookEventName")
     session = data.get("session_id") or data.get("sessionId") or data.get("conversation_id")
     if app == "Cursor":
+        # A child may inherit REX_BLOCK but has its own conversation and
+        # cannot own the parent's timer. Some CLI hooks omit transcript_path.
+        path = data.get("transcript_path") or data.get("transcriptPath")
+        conversation = data.get("conversation_id") or session
+        if (data.get("subagent_id") or data.get("parent_conversation_id")
+                or (path and "subagents" in Path(path).parts)):
+            return
+        if (not path and isinstance(conversation, str) and re.fullmatch(r"[\w-]{8,100}", conversation)
+                and next((Path.home() / ".cursor/projects").glob(
+                    f"*/agent-transcripts/*/subagents/{conversation}.jsonl"), None)):
+            return
         if event not in CURSOR:
             return
+        if event == "sessionStart":
+            return cursor_title_context(data)
         event = CURSOR[event]
     if app == "Grok":
         session = session or os.getenv("GROK_SESSION_ID")
@@ -168,9 +192,16 @@ def report(app):
             msg["activity"] = preview
         elif app != "Grok":
             return
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
-        client.setblocking(False)
-        client.sendto(json.dumps(msg, ensure_ascii=False).encode(), SOCK)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+            client.setblocking(False)
+            client.sendto(json.dumps(msg, ensure_ascii=False).encode(), SOCK)
+    except OSError:
+        pass  # Title instructions also work while SketchyBar is offline.
+    # Resumed Cursor conversations skip sessionStart. Keep submit non-blocking
+    # and leave any other hook's permission decision untouched.
+    if app == "Cursor" and event == "UserPromptSubmit":
+        return cursor_title_context(data)
 
 
 def plugin_dir():
@@ -286,9 +317,10 @@ if __name__ == "__main__" and sys.argv[1:] == ["--install"]:
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             print(f"Skipping {app} activity hooks: {exc}", file=sys.stderr)
 elif __name__ == "__main__" and len(sys.argv) == 2 and sys.argv[1] in (*CLIENTS, "OpenCode"):
+    response = None
     try:
-        report(sys.argv[1])
+        response = report(sys.argv[1])
     except (OSError, ValueError, TypeError, AttributeError):
         pass  # A missing bar or unexpected payload must never block the tool.
     if sys.argv[1] == "Cursor":
-        print("{}")
+        print(json.dumps(response or {}))

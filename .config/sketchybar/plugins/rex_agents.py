@@ -198,6 +198,26 @@ def agent(records):
         return min(choices, key=lambda r: (ORDER.index(r["state"]), stamp(r)))
 
 
+def cursor_turn_ended(session, since):
+    """Recover a missed Stop only from a fresh terminal record in the main chat."""
+    if not isinstance(session, str) or not re.fullmatch(r"[\w-]{8,100}", session):
+        return False
+    root = Path.home() / ".cursor/projects"
+    try:
+        paths = list(root.glob(f"*/agent-transcripts/{session}/{session}.jsonl"))
+        if len(paths) != 1 or not paths[0].resolve().is_relative_to(root.resolve()):
+            return False
+        with paths[0].open("rb") as stream:
+            stat = os.fstat(stream.fileno())
+            if stat.st_mtime < since:
+                return False
+            stream.seek(max(0, stat.st_size - 4096))
+            last = json.loads(stream.read(4096).splitlines()[-1])
+        return isinstance(last, dict) and last.get("type") == "turn_ended"
+    except (OSError, ValueError, IndexError, RuntimeError):
+        return False
+
+
 def process_agent(data):
     # Cursor's "agent" launcher runs a private Node binary. Never match bare agent/node.
     for proc in [data.get("foreground"), *(data.get("ancestors") or [])]:
@@ -238,7 +258,11 @@ class Island:
             except (ValueError, OSError):
                 pass
         self.panes = {}
+        self.session_ids = {}
         self.titles = {}
+        self.labels = {}
+        self.pending_titles = {}
+        self.title_worker = None
         self.activities = {}
         self.last_messages = {}
         self.records = {}
@@ -258,9 +282,10 @@ class Island:
         self.rotate_at = 0
         self.manual_until = 0
         self.waiting = set()
+        self.dashboard = False
         self.expanded = False
         self.recent = []
-        self.finished_at = []
+        self.finished_at = {}
         self.connected = False
         self.completion_until = 0
 
@@ -308,9 +333,17 @@ class Island:
         if (r and r["state"] == "working" and block not in self.activities
                 and clean(r.get("msg")) and r.get("msg") != old.get("msg")):
             self.last_messages[block] = clean(r["msg"])
+        # A new turn or owner invalidates the previous completion permanently.
+        if (not r or r["state"] not in ("done", "idle") or old.get("app") != r["app"]
+                or old.get("owner") != r.get("owner")):
+            self.recent = [entry for entry in self.recent if entry[0] != block]
+            self.finished_at.pop(block, None)
+            if not self.finished_at:
+                self.completion_until = 0
         if not r:
             self.agents.pop(block, None)
             self.titles.pop(block, None)
+            self.labels.pop(block, None)
             self.progress.pop(block, None)
             return
         same = all(old.get(k) == r.get(k) for k in ("state", "kind", "app", "id"))
@@ -327,24 +360,55 @@ class Island:
         elif (old.get("state") in ACTIVE and r["state"] in ("done", "idle")
               and old["app"] == r["app"] and old.get("owner") == r.get("owner")):
             session = self.panes.get(block, "")
-            title = conversation(self.titles.get(block), session, old, session or old["app"])
+            title = conversation(self.labels.get(block) or self.titles.get(block), session, old, session or old["app"])
             elapsed = max(0, int(time() - old["started"]))
             tick = monotonic()
-            self.finished_at = [t for t in self.finished_at if tick - t < DONE_SECONDS] + [tick]
-            self.recent = [entry for entry in self.recent if entry[0] != block]
+            self.finished_at = {bid: t for bid, t in self.finished_at.items() if tick - t < DONE_SECONDS}
+            self.finished_at[block] = tick
             self.recent.insert(0, (block, old["app"], title, f"{elapsed // 60:02}:{elapsed % 60:02}"))
             del self.recent[3:]
             if not any(a["state"] in ACTIVE for a in self.agents.values()):
                 self.completion_until = tick + DONE_SECONDS
 
+    def update_label(self, bid, label):
+        if not label or label in ("shell", "Block " + bid[-8:]):
+            self.labels.pop(bid, None)
+        else:
+            self.labels[bid] = clean(label)
+
+    def queue_cursor_title(self, bid):
+        if self.fallback.get(bid, {}).get("app") == "Cursor":
+            self.pending_titles[bid] = monotonic() + 0.5
+
+    def sync_cursor_titles(self):
+        # Coalesce title events and keep Rex CLI calls off the animation loop.
+        if self.title_worker and self.title_worker.poll() is None:
+            return
+        for bid, due in list(self.pending_titles.items()):
+            if due > monotonic():
+                continue
+            del self.pending_titles[bid]
+            record = self.fallback.get(bid, {})
+            if record.get("app") != "Cursor":
+                continue
+            helper = Path.home() / ".local/bin/rex-title"
+            try:
+                self.title_worker = subprocess.Popen(
+                    [str(helper), "--cursor-pid", str(record["owner"][1])],
+                    env=dict(os.environ, REX_BLOCK=bid), stdin=subprocess.DEVNULL)
+            except OSError:
+                pass  # Optional on Stow installs.
+            break
+
     def scan(self):
-        panes = {}
+        panes, session_ids = {}, {}
         for session in json.loads(rex("ls", "--json"))["sessions"]:
             blocks = json.loads(rex("block", "ls", "-s", session["session_id"], "--json"))
             for b in blocks["blocks"]:
                 if "terminal" not in b["flavor"]:
                     continue
                 bid = b["block_id"]
+                session_ids[bid] = session["session_id"]
                 panes[bid] = clean(session.get("label")) or session["session_id"][-8:]
                 try:
                     rows = json.loads(rex("block", "call", "program_status", "-s", bid, "-b", bid))
@@ -357,16 +421,23 @@ class Island:
                     except subprocess.CalledProcessError:
                         pass
                 self.refresh(bid)
+                record = self.fallback.get(bid, {})
+                if (record.get("app") == "Cursor" and record["state"] == "working"
+                        and cursor_turn_ended(record["session"], self.agents[bid]["since"])):
+                    self.activity(dict(block=bid, app="Cursor", session=record["session"], event="Stop"))
                 if bid in self.agents:
+                    self.update_label(bid, b.get("label"))
                     try:
                         title = json.loads(rex("block", "call", "title", "-s", bid, "-b", bid))
                         self.titles[bid] = title.get("title")
+                        self.queue_cursor_title(bid)
                     except subprocess.CalledProcessError:
                         pass
         for bid in self.records.keys() - panes.keys():
             del self.records[bid]
             self.fallback.pop(bid, None)
             self.refresh(bid)
+        self.session_ids = session_ids
         self.panes = panes
         self.connected = True
 
@@ -376,6 +447,7 @@ class Island:
         name, bid = payload.get("name"), payload.get("block_id")
         if name == "title_changed" and bid in self.agents:
             self.titles[bid] = payload["payload"].get("title")
+            self.queue_cursor_title(bid)
             return
         if not bid or name not in ("program_status_changed", "program_status_removed", "progress_report", "process_changed"):
             return
@@ -399,6 +471,9 @@ class Island:
         fallback = self.fallback.get(bid)
         if fallback and fallback["app"] == msg["app"]:
             event, session = msg["event"], msg["session"]
+            if (event == "CursorTool" and fallback["state"] == "working"
+                    and fallback.get("session") != session):
+                return
             if (event in ("UserPromptSubmit", "CursorTool")
                     or (event == "PreToolUse" and msg["app"] == "Grok")
                     or (event == "PreToolUse" and fallback["state"] == "idle")):
@@ -442,7 +517,10 @@ class Island:
 
     def mouse(self, msg):
         sender, name, delta = msg
-        if sender == "mouse.entered":
+        if sender == "rex.title" and name in self.agents:
+            block = json.loads(rex("block", "inspect", name, "-s", name, "--json"))["block"]
+            self.update_label(name, block.get("label"))
+        elif sender == "mouse.entered":
             if not self.hover:
                 self.focus_at = 0
             self.hover = name
@@ -516,22 +594,23 @@ class Island:
         idle = [b for b in ids if agents[b]["state"] in ("idle", "done")]
         visible = ids if self.expanded else [b for b in ids if b not in idle]
         # Freeze visible click targets while the pointer crosses popup rows.
-        if self.hover and self.hover.startswith(("rex.row.", "rex.title.", "rex.message.")):
+        if self.hover and self.hover.startswith(("rex.row.", "rex.title.", "rex.message.", "rex.rest.")):
             visible = ([b for b in self.order if b in visible] +
                        [b for b in visible if b not in self.order])
         self.order = visible
         self.offset = self.offset % len(visible) if len(visible) > ROWS else 0
         rows = visible[self.offset:] + visible[:self.offset]
-        recent = [entry for entry in self.recent if entry[0] in agents]
+        recent = [entry for entry in self.recent if entry[0] in idle
+                  and agents[entry[0]]["app"] == entry[1]]
         fields = {}
         color, icon, label = COLORS["idle"], ":terminal:", "Rex" if self.connected else "离线"
         phase = "empty" if self.connected else "offline"
-        completing = current is None and tick < self.completion_until
+        completing = bool(recent) and current is None and tick < self.completion_until
         groups = idle_groups(agents) if ids and current is None and not completing else []
         elapsed = ""
         if completing:
             phase, color, icon = "done", "0x00363b52", "✓"
-            bid, app, title, duration = self.recent[0]
+            bid, app, title, duration = recent[0]
             reply = agents.get(bid, {}).get("reply") if app == "Cursor" else None
             if len(self.finished_at) > 1:
                 label = f"{len(self.finished_at)} 个任务已完成"
@@ -593,18 +672,29 @@ class Island:
                 # Anchor the text first and reserve the widest spinner frame.
                 label += " " + marker
             session = self.panes.get(current, "")
-            title = conversation(self.titles.get(current), session, r, session or r["app"])
+            title = conversation(self.labels.get(current) or self.titles.get(current), session, r, session or r["app"])
             label = capsule_label(title, label, self.activity_text(current, r))
-        stats = f"Agents    {counts['blocked']} 等待    {counts['working']} 运行    {len(idle)} 空闲"
-        if counts["error"]:
-            stats += f"    {counts['error']} 出错"
+        if self.dashboard:
+            sessions = {self.session_ids.get(b, b) for b in ids}
+            running = [agents[b]["started"] for b in eligible if agents[b]["state"] == "working"]
+            longest = max(0, int(now - min(running))) if running else 0
+            summary = (f"最长运行  {longest // 60:02}:{longest % 60:02}" if running
+                       else "有任务等待处理" if counts["blocked"] else "暂无运行任务")
+            fields["rex.overview"] = ("drawing=on", "icon.color=0xffcad3f5",
+                                      f"icon=Agents  {len(ids)}   ·   {len(sessions)} 个会话", "label=" + summary)
+            fields["rex.history"] = (("drawing=on", "icon.color=" + COLORS["done"],
+                                      f"icon=最近完成   {len(recent)}", "label=耗时")
+                                     if recent else ("drawing=off",))
+        stats = ("" if self.dashboard else "Agents    ") + (
+            f"●  运行 {counts['working']}     等待 {counts['blocked']}     空闲 {len(idle)}     出错 {counts['error']}")
         if len(rows) > ROWS:
             stats += f"    ↕ {self.offset + 1}/{len(rows)}"
-        fields["rex.stats"] = ("drawing=on", "label=" + stats)
+        tint = COLORS["error"] if counts["error"] else "0xffeed49f" if counts["blocked"] else "0xffcad3f5"
+        fields["rex.stats"] = ("drawing=on", "label.color=" + tint, "label=" + stats)
         idle_counts = Counter(agents[b]["app"] for b in idle)
         summary = "   ".join(f"{app} {count}" for app, count in idle_counts.items())
         fields["rex.fold"] = (("drawing=on", click_script("toggle-idle"),
-                               "label=" + ("▾  收起空闲会话" if self.expanded else f"▸  空闲 {len(idle)}    {shorten(summary, 37)}"))
+                               "label=" + f"{'▾' if self.expanded else '▸'}  空闲 {len(idle)}    {shorten(summary, 37)}")
                               if idle else ("drawing=off",))
         for i in range(3):
             name = f"rex.recent.{i}"
@@ -613,27 +703,51 @@ class Island:
                 continue
             bid, app, title, duration = recent[i]
             reply = agents[bid].get("reply")
-            if reply and agents[bid]["state"] not in ACTIVE and agents[bid]["app"] == app:
+            if (reply and (not self.dashboard or self.hover == name)
+                    and agents[bid]["state"] not in ACTIVE and agents[bid]["app"] == app):
                 title = f"{shorten(title, 12)} · {reply}"
-            fields[name] = ("drawing=on", click_script(bid), "label.color=" + COLORS["done"],
-                            f"label=✓  {app} · {shorten(title, 32)}  {duration}")
+            if self.dashboard:
+                project = self.panes.get(bid, "")
+                source = app if not project or project == title or self.hover == name else f"{app} · {shorten(project, 14)}"
+                text = shorten(f"{source}   {title}", 39)
+                fields[name] = ("drawing=on", click_script(bid), "icon=✓  " + text,
+                                "icon.color=0xffcad3f5", "label=" + duration,
+                                "label.color=" + COLORS["done"], "background.drawing=on",
+                                "background.color=0xff363b52" if self.hover == name else "background.color=0x001e1e2e")
+            else:
+                fields[name] = ("drawing=on", click_script(bid), "label.color=" + COLORS["done"],
+                                f"label=✓  {app} · {shorten(title, 32)}  {duration}")
         for i in range(ROWS):
             name, detail, message = f"rex.row.{i}", f"rex.title.{i}", f"rex.message.{i}"
+            if self.dashboard:
+                fields[f"rex.rest.{i}"] = ("drawing=off", click_script(None))
             if i >= len(rows):
                 fields[name] = fields[detail] = fields[message] = ("drawing=off", click_script(None))
                 continue
             bid = rows[i]
             r = agents[bid]
             session = self.panes.get(bid, "…")
-            title = conversation(self.titles.get(bid), session, r)
+            title = conversation(self.labels.get(bid) or self.titles.get(bid), session, r)
             activity = self.activity_text(bid, r)
             focused = bid == self.focus
             prefix = "当前   " if focused else ""
-            header = f"{prefix}{shorten(session, 24)}   ·   {describe(r, now)}"
+            status = describe(r, now)
+            if r["state"] == "working":
+                status = "运行中  " + status
+            header = f"{prefix}{shorten(session, 24)}   ·   {status}"
             logo = LOGOS.get(r["app"])
             face = "sketchybar-app-font:Regular:16.0" if logo else "SF Pro:Bold:12.0"
             common = ("drawing=on", click_script(bid), "background.drawing=on",
                       "background.color=0xff363b52" if focused else "background.color=0x001e1e2e")
+            if self.dashboard and bid in idle:
+                fields[name] = fields[detail] = fields[message] = ("drawing=off", click_script(None))
+                caption = prefix + shorten(session, 18)
+                if title not in (session, "暂无对话标题"):
+                    caption += "   ·   " + title
+                fields[f"rex.rest.{i}"] = (*common, "icon.font=" + face, "icon=" + (logo or r["app"]),
+                                          "icon.color=" + ACCENTS[r["app"]], "label.color=0xffb8c0e0",
+                                          "label=" + shorten(caption, 43 if logo else 35))
+                continue
             fields[name] = (*common, "icon.font=" + face, "icon=" + (logo or r["app"]),
                             "icon.color=" + ACCENTS.get(r["app"], accent(r)),
                             "label.color=" + ("0xffeed49f" if r["state"] == "blocked" else accent(r)),
@@ -648,10 +762,10 @@ class Island:
         ink = foreground(color)
         fields["rex.duration"] = (
             ("drawing=on", f"width={16 + 8 * len(elapsed)}", "label=" + elapsed,
-             click_script(self.recent[0][0]))
+             click_script(recent[0][0]))
             if elapsed else ("drawing=off", "width=0", click_script(None)))
         fields["rex.agents"] = (
-            click_script(self.recent[0][0] if completing else current), "padding_left=" + ("0" if groups or completing else "6"),
+            click_script(recent[0][0] if completing else current), "padding_left=" + ("0" if groups or completing else "6"),
             "padding_right=" + ("0" if elapsed else "10"),
             "icon.drawing=" + ("on" if current or completing else "off"),
             "icon.font=" + ("SF Pro:Bold:14.0" if completing else "sketchybar-app-font:Regular:16.0"),
@@ -710,14 +824,30 @@ def serve():
     ui = Island(ROOT / "cursor-running.json")
     stream = None
     retry = scan_at = check_at = 0
+    bar_ready = False
     try:
         while True:
             now = monotonic()
             if now >= check_at:
-                item = json.loads(subprocess.check_output([BAR, "--query", "rex.agents"], timeout=3))
-                if __file__ not in item["scripting"]["script"]:
-                    return
-                check_at = now + 10
+                # Reload temporarily removes items. Keep processing Rex events
+                # and redraw from scratch once the popup is registered again.
+                try:
+                    item = json.loads(subprocess.check_output([BAR, "--query", "rex.agents"], timeout=3))
+                    script = item["scripting"]["script"]
+                    items = item["popup"]["items"]
+                    if __file__ not in script:
+                        return
+                    bar_ready = "rex.recent.2" in items
+                except (subprocess.SubprocessError, ValueError, KeyError, TypeError):
+                    bar_ready = False
+                if bar_ready:
+                    dashboard = "rex.history" in items
+                    if ui.dashboard != dashboard:
+                        ui.last.clear()
+                    ui.dashboard = dashboard
+                else:
+                    ui.last.clear()
+                check_at = now + (10 if bar_ready else 1)
             if stream is None and now >= retry and Path(REX).exists():
                 stream = subprocess.Popen([REX, "--autostart=false", "events", "--all", "--json"],
                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -751,6 +881,7 @@ def serve():
                     last, phase = ui.last, ui.phase
                     ui = Island(ROOT / "cursor-running.json")
                     ui.last, ui.phase = last, phase
+                    check_at = 0
                     retry = monotonic() + 5
                     continue
                 lines = (buf + chunk).split(b"\n")
@@ -767,7 +898,14 @@ def serve():
                             "block_created", "block_removed", "window_removed", "session_renamed"):
                         scan_at = min(scan_at, monotonic() + 0.5)
             ui.checkpoint()
-            ui.draw()
+            ui.sync_cursor_titles()
+            if bar_ready:
+                try:
+                    ui.draw()
+                except subprocess.SubprocessError:
+                    bar_ready = False
+                    ui.last.clear()
+                    check_at = monotonic() + 1
     finally:
         if stream:
             stream.terminate()

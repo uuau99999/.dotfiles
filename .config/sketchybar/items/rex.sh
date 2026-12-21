@@ -34,11 +34,15 @@ setup_rex() {
     background.border_width=0 background.drawing=off)
   # All dashboard lines share the same hover and scroll handlers.
   local line name
-  local lines=(stats)
+  local lines=(overview stats)
   for row in {0..6}; do
     lines+=("row.$row" "title.$row" "message.$row")
   done
-  lines+=(fold recent.0 recent.1 recent.2)
+  lines+=(fold)
+  for row in {0..6}; do
+    lines+=("rest.$row")
+  done
+  lines+=(history recent.0 recent.1 recent.2)
   for line in "${lines[@]}"; do
     name="rex.$line"
     args+=(--add item "$name" popup.rex.agents --set "$name"
@@ -48,13 +52,26 @@ setup_rex() {
       label.font="SF Pro:Medium:13.0"
       --subscribe "$name" mouse.entered mouse.exited mouse.scrolled)
     case "$line" in
-      row.*)
+      row.*|rest.*)
         args+=(--set "$name" icon.drawing=on icon.padding_left=14 icon.padding_right=8
           label.font="SF Pro:Semibold:12.0" label.padding_left=0) ;;
+      overview|history|recent.*)
+        # Fixed columns keep durations aligned independently of title length.
+        args+=(--set "$name" icon.drawing=on icon.align=left icon.padding_left=15
+          icon.padding_right=0 icon.shadow.drawing=off label.align=right
+          label.padding_left=0 label.padding_right=15 label.color=0xffa5adcb)
+        if [[ "$line" == recent.* ]]; then
+          args+=(--set "$name" icon.width=310 label.width=70
+            icon.font="SF Pro:Medium:12.0" label.font="OpenMono Nerd:Bold:12.0")
+        else
+          args+=(--set "$name" icon.width=220 label.width=160
+            icon.font="SF Pro:Bold:13.0" label.font="SF Pro:Medium:12.0"
+            background.color=0xff292e42 background.drawing=on)
+        fi ;;
       stats|fold)
         args+=(--set "$name" label.font="SF Pro:Semibold:12.0"
           background.color=0xff292e42 background.drawing=on label.color=0xffcad3f5) ;;
-      message.*|recent.*)
+      message.*)
         args+=(--set "$name" label.font="SF Pro:Medium:12.0" label.color=0xffa5adcb) ;;
     esac
   done
