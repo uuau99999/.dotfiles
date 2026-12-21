@@ -158,37 +158,20 @@ rex.action{
   end,
 }
 
--- Toggle between the two most recently used sessions. Consecutive presses
--- swap the same pair and never walk into older sessions. The first press
--- after a switch made by other means (sidebar, cmd+k) asks Rex's focus
--- history for the previous session, then remembers the pair.
-local last_session_path = home .. "/.config/rex/last-session"
-
-local function read_last_session()
-  local f = io.open(last_session_path, "r")
-  if not f then return nil end
-  local expect = f:read("*l")
-  local other = f:read("*l")
-  f:close()
-  if expect and other and expect ~= "" and other ~= "" then
-    return { expect = expect, other = other }
-  end
-  return nil
-end
-
-local function write_last_session(expect, other)
-  local f = io.open(last_session_path, "w")
-  if not f then return end
-  f:write(expect .. "\n" .. other .. "\n")
-  f:close()
-end
-
-local function session_exists(session_id)
+-- Remote session.select can leave the previous floating block out of
+-- focus history. The picker records both endpoints of its successful switch.
+local function picker_peer(current)
+  local file = io.open(home .. "/.config/rex/picker-pair", "r")
+  if not file then return end
+  local a, b = file:read("*l"), file:read("*l")
+  file:close()
+  local target
+  if current == a then target = b elseif current == b then target = a end
+  if not target or target == current then return end
   local list = rex.call("session.list", {})
   for _, session in ipairs((list and list.sessions) or {}) do
-    if session.session_id == session_id then return true end
+    if session.session_id == target then return target end
   end
-  return false
 end
 
 rex.action{
@@ -203,30 +186,19 @@ rex.action{
     end
     if not current then return end
 
-    local state = read_last_session()
-    local target
-    if state and state.expect == current
-        and state.other ~= current and session_exists(state.other) then
-      target = state.other
-    else
-      local r, err = rex.call("focus_history.reverse", {
-        not_session_id = current,
-      })
-      if not r then error(err or "focus_history.reverse failed", 0) end
-      if not r.reversed or not r.session_id then
-        rex.log("info", "last_session: no previous session")
-        return
-      end
-      target = r.session_id
-    end
-
-    if not session_exists(target) then
-      rex.log("warn", "last_session: session is gone: " .. target)
+    local peer = picker_peer(current)
+    if peer then
+      rex.client.queue("session.select", { session_id = peer })
       return
     end
 
-    write_last_session(target, current)
-    rex.client.queue("session.select", { session_id = target })
+    -- Omit cursor so repeated presses toggle instead of walking back.
+    local r, err = rex.call("focus_history.reverse", {
+      not_session_id = current,
+    })
+    if not r then error(err or "focus_history.reverse failed", 0) end
+    if not r.reversed or not r.session_id or r.session_id == current then return end
+    rex.client.queue("session.select", { session_id = r.session_id })
   end,
 }
 

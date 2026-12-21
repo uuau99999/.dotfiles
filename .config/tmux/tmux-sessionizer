@@ -130,6 +130,20 @@ if [[ "$rex_mode" -eq 1 ]]; then
     fi
   done
 
+  # The picker block belongs to the source session, even when the app
+  # client attaches to several sessions. Capture it before the layer exits.
+  source_id=""
+  if [[ -n "${REX_BLOCK:-}" ]]; then
+    source_id="$(rex whoami --json | jq -r '.session_id // empty')" || source_id=""
+  fi
+
+  # The first two entries remain the toggle pair read by Rex Lua.
+  pair="$HOME/.config/rex/picker-pair"
+  history=""
+  if [[ -r "$pair" ]]; then
+    history="$(cat "$pair")"
+  fi
+
   if [[ "$sessions_only" -eq 1 ]]; then
     # The fzf preview shell may reset PATH during startup.
     REX_PREVIEW_BIN="$(type -P rex)"
@@ -137,10 +151,17 @@ if [[ "$rex_mode" -eq 1 ]]; then
     if ! sessions_json="$(list_sessions_json)"; then
       pause_and_fail "tmux-sessionizer: could not list Rex sessions"
     fi
-    candidates="$(jq -r '.sessions[] | [.session_id, (.label // .session_id)] | @tsv' <<<"$sessions_json")"
+    candidates="$(jq -r --arg current "$source_id" --arg history "$history" '
+      ($history | split("\n")) as $recent
+      | .sessions
+      | sort_by(.session_id as $id |
+          if $id == $current then ($recent | length) + 1
+          else ($recent | index($id) // length) end)
+      | .[] | [.session_id, (.label // .session_id)] | @tsv
+    ' <<<"$sessions_json")"
     [[ -n "$candidates" ]] || exit 0
     selected="$(printf '%s\n' "$candidates" | fzf \
-      --delimiter=$'\t' --with-nth=2.. --prompt='rex sessions> ' \
+      --layout=default --delimiter=$'\t' --with-nth=2.. --prompt='rex sessions> ' \
       --preview 'env -u REX_BLOCK "$REX_PREVIEW_BIN" capture -s {1} --trim | tail -n 80' --preview-window=right:60%)" || exit 0
     [[ -n "$selected" ]] || exit 0
     session_id="${selected%%$'\t'*}"
@@ -240,6 +261,18 @@ ${select_output}
 Enable Remote Control in Rex Settings > General, then retry."
   fi
 
+  if [[ -n "$source_id" && "$source_id" != "$session_id" ]]; then
+    if tmp="$(mktemp "$pair.XXXXXX")"; then
+      # Keep live IDs only, preserving the relative order of older switches.
+      jq -r --arg target "$session_id" --arg source "$source_id" --arg history "$history" '
+        [.sessions[].session_id] as $live
+        | reduce ($history | split("\n"))[] as $id
+            ([$target, $source];
+             if index($id) or ($live | index($id)) == null then . else . + [$id] end)
+        | .[]
+      ' <<<"$sessions_json" > "$tmp" && mv -f "$tmp" "$pair"
+    fi
+  fi
   exit 0
 fi
 
