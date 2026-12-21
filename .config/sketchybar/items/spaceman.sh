@@ -8,11 +8,11 @@ setup_spaceman() {
       --set "spaceman.$id" drawing=off icon="$((id % 10))"
       padding_left=4 padding_right=4
       icon.font="$FONT:Bold:13.0" icon.padding_left=11 icon.padding_right=7
-      icon.color="$WHITE" icon.highlight_color="$BG0"
+      icon.color="$WHITE" icon.highlight_color=0xff000000
       label.font="sketchybar-app-font:Regular:16.0" label.y_offset=-1
       label.padding_left=0 label.padding_right=11
-      label.color="$GREY" label.highlight_color="$BG0" label.shadow.drawing=off
-      background.color="$BLUE" background.height=25 background.corner_radius=12
+      label.color="$GREY" label.highlight_color=0xff000000 label.shadow.drawing=off
+      background.color=0xffffffff background.height=25 background.corner_radius=12
       background.border_width=0 background.drawing=off
       click_script="/opt/homebrew/bin/spaceman ctl switch $id && sketchybar --trigger spaceman_changed")
   done
