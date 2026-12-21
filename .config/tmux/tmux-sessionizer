@@ -61,6 +61,7 @@ if [[ "$rex_mode" -eq 1 ]]; then
     append_path "$HOME/.local/bin"
     append_path "/usr/bin"
     append_path "/bin"
+    append_path "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS"
     if [[ -n "${REX_BIN_DIR:-}" && -d "$REX_BIN_DIR" ]]; then
       PATH="$REX_BIN_DIR:$PATH"
     fi
@@ -130,6 +131,9 @@ if [[ "$rex_mode" -eq 1 ]]; then
   done
 
   if [[ "$sessions_only" -eq 1 ]]; then
+    # The fzf preview shell may reset PATH during startup.
+    REX_PREVIEW_BIN="$(type -P rex)"
+    export REX_PREVIEW_BIN
     if ! sessions_json="$(list_sessions_json)"; then
       pause_and_fail "tmux-sessionizer: could not list Rex sessions"
     fi
@@ -137,7 +141,7 @@ if [[ "$rex_mode" -eq 1 ]]; then
     [[ -n "$candidates" ]] || exit 0
     selected="$(printf '%s\n' "$candidates" | fzf \
       --delimiter=$'\t' --with-nth=2.. --prompt='rex sessions> ' \
-      --preview 'env -u REX_BLOCK rex capture -s {1} --trim | tail -n 80' --preview-window=right:60%)" || exit 0
+      --preview 'env -u REX_BLOCK "$REX_PREVIEW_BIN" capture -s {1} --trim | tail -n 80' --preview-window=right:60%)" || exit 0
     [[ -n "$selected" ]] || exit 0
     session_id="${selected%%$'\t'*}"
     label="${selected#*$'\t'}"

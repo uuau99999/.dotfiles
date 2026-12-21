@@ -141,7 +141,7 @@ cd ~/.dotfiles && stow .
 ### Rex
 
 - Config lives in `.config/rex/init.lua`, deployed as a **read-only** symlink. Edit in-repo, then rebuild.
-- Prefix: **`C-q`**. `prefix+f` uses `tmux-sessionizer --rex-sessions` to pick an existing session by ID with fzf. `prefix+p` runs `tmux-sessionizer --rex` for Git repositories. Each reuses its own floating layer (`session-picker` or `sessionizer`). `cmd+k` retains the native picker.
+- Prefix: **`C-q`**. `prefix+f` uses `tmux-sessionizer --rex-sessions` to pick an existing session by ID with fzf. `prefix+p` runs `tmux-sessionizer --rex` for Git repositories. Resolve the Rex executable before launching fzf and pass its quoted path to the preview shell, which can reset PATH. Each reuses its own floating layer (`session-picker` or `sessionizer`). `cmd+k` retains the native picker.
 - Animation is app-wide (`client.setting.interface.animation.style` with `value=off`). `rex.set` is resume-rule settings only, and `session.new_layer` has no animation option. The app setting is Settings > Interface > Animation > Animation style; macOS Reduce Motion also forces animations off.
 - Session names use the repo `basename` with no `tr . _`. New sessions start a plain shell in the selected directory.
 - `pick_git_session` remains in `init.lua` unbound, for rollback to Rex's native palette.

@@ -325,6 +325,7 @@ LazyVim-based setup under `.config/nvim/`. Deployed pieces: `init.lua`, `lua/`, 
 | herdr cannot write `config.toml` | Symlink is read-only by design. Edit `.config/herdr/config.toml` in this repo and rebuild. |
 | rex cannot write `init.lua` | Symlink is read-only by design. Edit `.config/rex/init.lua` in this repo and rebuild. |
 | Rex `prefix+p` creates a session but the window does not switch | Turn on Remote Control in Rex Settings > General, then retry. The sessionizer prints the CLI error in the floating layer if `rex do session.select` is refused. |
+| Rex `prefix+f` preview cannot find `rex` | The picker passes the resolved CLI path to fzf. It prefers the injected CLI and falls back to the bundled executable in `/Applications/Rex.app`. |
 | Rex `prefix+f` does nothing | Use `ctrl+q`, then `f`, without holding Control. Check `rex keymap` for `ctrl+q>f` bound to `open_session_picker`. |
 | Rex floating panes animate open | Set [Animation style](https://www.superlogical.com/rex/docs/reference/mac-settings) to Off under Settings > Interface > Animation. With one connected Mac and Remote Control enabled, run `rex do client.setting.interface.animation.style value=off`. This affects the whole app. |
 | herdr Auto Title missing on a new machine | `herdr plugin install kryptamine/herdr-auto-title --ref v0.8.0 --yes`. Plugin starts on the next Herdr server start. |
