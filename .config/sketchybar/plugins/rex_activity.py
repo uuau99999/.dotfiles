@@ -13,7 +13,7 @@ EVENTS = ("PreToolUse", "PostToolUse", "Stop")
 
 # Never register permission or private thought hooks.
 CURSOR = {"beforeSubmitPrompt": "UserPromptSubmit", "afterAgentResponse": "PreToolUse",
-          "stop": "Stop"}
+          "preToolUse": "CursorTool", "postToolUse": "CursorTool", "stop": "Stop"}
 GROK = (*EVENTS, "UserPromptSubmit")
 CLIENTS = {"Codex": ".codex/hooks.json", "Claude": ".claude/settings.json",
            "Grok": ".grok/hooks/rex-activity.json", "Cursor": ".cursor/hooks.json"}
@@ -124,12 +124,12 @@ def report(app):
         session = session or os.getenv("GROK_SESSION_ID")
         event = event or os.getenv("GROK_HOOK_EVENT")
         event = {e.lower(): e for e in GROK}.get(event.replace("_", "").lower(), event)
-    allowed = GROK if app in ("Grok", "Cursor") else EVENTS
+    allowed = CURSOR.values() if app == "Cursor" else GROK if app == "Grok" else EVENTS
     if event not in allowed or not session or data.get("agent_id") or data.get("parent_session_id"):
         return
     msg = dict(block=block, app=app, session=session, event=event,
                call=data.get("tool_use_id") or data.get("toolUseId", ""))
-    if event not in ("Stop", "UserPromptSubmit"):
+    if event not in ("Stop", "UserPromptSubmit", "CursorTool"):
         if app in ("Cursor", "OpenCode"):
             preview = excerpt(data.get("text"))
         else:

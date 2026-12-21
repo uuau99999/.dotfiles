@@ -227,7 +227,16 @@ def describe(r, now):
 
 
 class Island:
-    def __init__(self):
+    def __init__(self, cache=None):
+        self.cache = cache
+        self.running = {}
+        if cache:
+            try:
+                saved = json.loads(cache.read_text())
+                if isinstance(saved, dict):
+                    self.running = saved
+            except (ValueError, OSError):
+                pass
         self.panes = {}
         self.titles = {}
         self.activities = {}
@@ -255,12 +264,36 @@ class Island:
         self.connected = False
         self.completion_until = 0
 
+    def checkpoint(self):
+        # Persist lifecycle metadata only, never titles, replies or tool arguments.
+        if not self.cache or not self.connected:
+            return
+        running = {bid: [r["owner"][1], r["session"], self.agents[bid]["since"]]
+                   for bid, r in self.fallback.items()
+                   if r["app"] == "Cursor" and r["state"] == "working" and bid in self.agents}
+        if running == self.running:
+            return
+        try:
+            import tempfile
+            with tempfile.NamedTemporaryFile(mode="w", dir=self.cache.parent, delete=False) as out:
+                json.dump(running, out)
+            os.replace(out.name, self.cache)
+            self.running = running
+        except OSError:
+            pass
+
     def process(self, block, data):
         match = process_agent(data)
         if not match:
             self.fallback.pop(block, None)
         elif self.fallback.get(block, {}).get("owner") != match:
-            self.fallback[block] = dict(app=match[0], owner=match, id=match, state="idle")
+            record = dict(app=match[0], owner=match, id=match, state="idle")
+            saved = self.running.get(block)
+            if (match[0] == "Cursor" and isinstance(saved, list) and len(saved) == 3
+                    and saved[0] == match[1] and isinstance(saved[1], str)
+                    and isinstance(saved[2], (float, int)) and 0 < saved[2] <= time()):
+                record.update(state="working", session=saved[1], since=saved[2])
+            self.fallback[block] = record
 
     def refresh(self, block):
         r = agent(self.records.get(block, {}).values())
@@ -281,7 +314,7 @@ class Island:
             self.progress.pop(block, None)
             return
         same = all(old.get(k) == r.get(k) for k in ("state", "kind", "app", "id"))
-        r["since"] = old["since"] if same else stamp(r)
+        r["since"] = old["since"] if same else (r.get("since") if block in self.fallback and "since" in r else stamp(r))
         if not same:
             self.progress.pop(block, None)
         if r.get("progress") is None:
@@ -366,17 +399,26 @@ class Island:
         fallback = self.fallback.get(bid)
         if fallback and fallback["app"] == msg["app"]:
             event, session = msg["event"], msg["session"]
-            if event == "UserPromptSubmit" or (event == "PreToolUse" and msg["app"] == "Grok"):
+            if (event in ("UserPromptSubmit", "CursorTool")
+                    or (event == "PreToolUse" and msg["app"] == "Grok")
+                    or (event == "PreToolUse" and fallback["state"] == "idle")):
                 if event == "UserPromptSubmit" or fallback["state"] != "working":
                     self.activities.pop(bid, None)
                     self.last_messages.pop(bid, None)
+                    fallback.pop("since", None)
+                    fallback.pop("reply", None)
                     fallback.update(state="working", session=session)
                     self.refresh(bid)
             elif event == "Stop" and fallback.get("session") == session:
-                fallback.update(state="done", session=None)
+                fallback.pop("since", None)
+                fallback.update(state="done", session=session if msg["app"] == "Cursor" else None)
                 self.refresh(bid)
             if fallback.get("session") != session:
                 return
+            # Cursor can deliver its public reply and stop between two draws.
+            if msg["app"] == "Cursor" and clean(msg.get("activity")):
+                fallback["reply"] = clean(msg["activity"])
+                self.refresh(bid)
         agent = self.agents.get(bid)
         if not agent or agent["app"] != msg["app"] or agent["state"] not in ACTIVE:
             return
@@ -395,7 +437,7 @@ class Island:
 
     def activity_text(self, bid, record):
         if record["state"] not in ACTIVE:
-            return ""
+            return record.get("reply", "")
         return self.last_messages.get(bid, "")
 
     def mouse(self, msg):
@@ -488,7 +530,10 @@ class Island:
         groups = idle_groups(agents) if ids and current is None and not completing else []
         if completing:
             phase, color = "done", COLORS["done"]
-            _, app, title, duration = self.recent[0]
+            bid, app, title, duration = self.recent[0]
+            reply = agents.get(bid, {}).get("reply") if app == "Cursor" else None
+            if reply:
+                title = f"{shorten(title, 10)} · {reply}"
             label = (f"✓  {len(self.finished_at)} 个任务已完成" if len(self.finished_at) > 1
                      else f"✓  {app} · {shorten(title, 26)}  {duration}")
         elif groups:
@@ -555,6 +600,9 @@ class Island:
                 fields[name] = ("drawing=off",)
                 continue
             bid, app, title, duration = recent[i]
+            reply = agents[bid].get("reply")
+            if reply and agents[bid]["state"] not in ACTIVE and agents[bid]["app"] == app:
+                title = f"{shorten(title, 12)} · {reply}"
             fields[name] = ("drawing=on", click_script(bid), "label.color=" + COLORS["done"],
                             f"label=✓  {app} · {shorten(title, 32)}  {duration}")
         for i in range(ROWS):
@@ -633,7 +681,7 @@ def serve():
     control.bind(SOCK)
     sel = selectors.DefaultSelector()
     sel.register(control, selectors.EVENT_READ)
-    ui = Island()
+    ui = Island(ROOT / "cursor-running.json")
     stream = None
     retry = scan_at = check_at = 0
     try:
@@ -662,6 +710,7 @@ def serve():
                         packet = json.loads(control.recv(4096))
                         if isinstance(packet, dict):
                             ui.activity(packet)
+                            ui.checkpoint()
                         else:
                             ui.mouse(packet)
                     except (subprocess.SubprocessError, ValueError, KeyError) as exc:
@@ -674,7 +723,7 @@ def serve():
                     stream.wait(timeout=2)
                     stream = None
                     last, phase = ui.last, ui.phase
-                    ui = Island()
+                    ui = Island(ROOT / "cursor-running.json")
                     ui.last, ui.phase = last, phase
                     retry = monotonic() + 5
                     continue
@@ -691,6 +740,7 @@ def serve():
                     elif msg.get("type") in ("session_created", "session_removed") or event.get("type") in (
                             "block_created", "block_removed", "window_removed", "session_renamed"):
                         scan_at = min(scan_at, monotonic() + 0.5)
+            ui.checkpoint()
             ui.draw()
     finally:
         if stream:
