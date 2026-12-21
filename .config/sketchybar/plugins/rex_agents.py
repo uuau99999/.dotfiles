@@ -528,14 +528,19 @@ class Island:
         phase = "empty" if self.connected else "offline"
         completing = current is None and tick < self.completion_until
         groups = idle_groups(agents) if ids and current is None and not completing else []
+        elapsed = ""
         if completing:
-            phase, color = "done", COLORS["done"]
+            phase, color, icon = "done", "0x00363b52", "✓"
             bid, app, title, duration = self.recent[0]
             reply = agents.get(bid, {}).get("reply") if app == "Cursor" else None
-            if reply:
-                title = f"{shorten(title, 10)} · {reply}"
-            label = (f"✓  {len(self.finished_at)} 个任务已完成" if len(self.finished_at) > 1
-                     else f"✓  {app} · {shorten(title, 26)}  {duration}")
+            if len(self.finished_at) > 1:
+                label = f"{len(self.finished_at)} 个任务已完成"
+            else:
+                subject = title if title == app else f"{app} · {title}"
+                if reply and reply != title:
+                    subject = f"{shorten(subject, 17)} · {shorten(reply, 16)}"
+                label = shorten(subject, 36)
+                elapsed = duration
         elif groups:
             phase, label, color = "resting", "idle", "0x00363b52"
         elif ids and current is None:
@@ -543,16 +548,23 @@ class Island:
         for index in range(len(ACCENTS)):
             name = f"rex.idle.{index}"
             if index >= len(groups):
-                fields[name] = ("drawing=off",)
+                # Seed the next reveal at zero width so the bracket never
+                # jumps by the full width of the idle groups in one frame.
+                fields[name] = ("drawing=off", "width=0", "icon.color=0x00363b52",
+                                "label.color=0x00363b52")
                 continue
             app, count = groups[index]
             logo = LOGOS.get(app)
             face = "sketchybar-app-font:Regular:15.0" if logo else "SF Pro:Bold:11.0"
-            fields[name] = ("drawing=on", "icon.font=" + face,
+            glyph = logo or {"OpenCode": "OC"}.get(app, app)
+            width = 9 + (17 if logo else 8 * len(glyph)) + 4 + 8 * len(str(count))
+            width += 12 if index == 0 else 3
+            fields[name] = ("drawing=on", f"width={width}", "icon.font=" + face,
+                            "label.color=0xffcad3f5",
                             "label.padding_right=" + ("12" if index == 0 else "3"),
-                            "icon=" + (logo or {"OpenCode": "OC"}.get(app, app)),
+                            "icon=" + glyph,
                             "icon.color=" + ACCENTS[app], f"label={count}")
-        fields["rex.summary"] = ("background.drawing=" + ("on" if groups else "off"),)
+        fields["rex.summary"] = ("background.drawing=" + ("on" if groups or completing else "off"),)
         if current:
             r = agents[current]
             state = r["state"]
@@ -631,14 +643,22 @@ class Island:
                                if activity and activity != title else ("drawing=off", click_script(None)))
         font = "OpenMono Nerd:Bold:13.0" if current else "SF Pro:Semibold:12.0"
         width = str(ACTIVE_WIDTH) if current else "39" if groups else str(22 + 7 * text_width(label))
+        if completing:
+            width = str(44 + text_width(label, 7, 12))
         ink = foreground(color)
+        fields["rex.duration"] = (
+            ("drawing=on", f"width={16 + 8 * len(elapsed)}", "label=" + elapsed,
+             click_script(self.recent[0][0]))
+            if elapsed else ("drawing=off", "width=0", click_script(None)))
         fields["rex.agents"] = (
-            click_script(self.recent[0][0] if completing else current), "padding_left=" + ("0" if groups else "6"),
-            "icon.drawing=" + ("on" if current else "off"),
-            "label.padding_left=" + ("6" if groups else "2" if current else "11"),
+            click_script(self.recent[0][0] if completing else current), "padding_left=" + ("0" if groups or completing else "6"),
+            "padding_right=" + ("0" if elapsed else "10"),
+            "icon.drawing=" + ("on" if current or completing else "off"),
+            "icon.font=" + ("SF Pro:Bold:14.0" if completing else "sketchybar-app-font:Regular:16.0"),
+            "label.padding_left=" + ("6" if groups else "2" if current or completing else "11"),
             "width=" + width, "align=left", "label.font=" + font,
             "icon=" + icon, "label=" + label, "background.color=" + color,
-            "icon.color=" + ink, "label.color=" + ink,
+            "icon.color=" + (COLORS["done"] if completing else ink), "label.color=" + ink,
             "popup.drawing=" + ("on" if self.hover and ids else "off"))
         self.apply(fields, phase, ink)
 
@@ -658,10 +678,16 @@ class Island:
                     batch = transition
                     if name == "rex.agents" and key == "background.color" and self.phase == phase == "blocked":
                         batch = pulse
+                if name.startswith("rex.idle."):
+                    # Hide immediately on new work. Reveal in sync with the
+                    # shrinking main item, including the count and logo fade.
+                    batch = (transition if old and "drawing=on" in values
+                             and key in ("width", "icon.color", "label.color") else immediate)
                 batch.extend(["--set", name, value])
         args = [BAR, *immediate]
         if transition:
-            args.extend(["--animate", "sin", "14", *transition])
+            frames = "22" if self.phase == "done" and phase == "resting" else "14"
+            args.extend(["--animate", "sin", frames, *transition])
         if pulse:
             args.extend(["--animate", "sin", "50", *pulse])
         if len(args) > 1:

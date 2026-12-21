@@ -3,7 +3,13 @@
 setup_rex() {
   local BG0="${BG0:-0xff1e1e2e}"
   local script="python3 '$PLUGIN_DIR/rex_agents.py'" row
-  local args=(--add item rex.agents right --set rex.agents
+  # Right items are laid out in insertion order from the right edge.
+  local args=(--add item rex.duration right --set rex.duration
+    script="$script" drawing=off width=0 align=right padding_left=0 padding_right=0
+    icon.drawing=off label.font="OpenMono Nerd:Bold:12.0" label.color=0xffcad3f5
+    label.padding_left=0 label.padding_right=12 label.shadow.drawing=off
+    --subscribe rex.duration mouse.entered mouse.exited mouse.scrolled
+    --add item rex.agents right --set rex.agents
     script="$script" updates=on update_freq=30
     icon=":terminal:" label="Rex" icon.font="sketchybar-app-font:Regular:16.0"
     icon.padding_left=11 icon.padding_right=5 label.padding_left=2 label.padding_right=12
@@ -23,7 +29,7 @@ setup_rex() {
       label.font="OpenMono Nerd:Bold:12.0" label.color=0xffcad3f5 label.shadow.drawing=off
       --subscribe "rex.idle.$row" mouse.entered mouse.exited mouse.scrolled)
   done
-  args+=(--add bracket rex.summary rex.agents "${groups[@]}" --set rex.summary
+  args+=(--add bracket rex.summary rex.duration rex.agents "${groups[@]}" --set rex.summary
     background.color=0xff363b52 background.height=25 background.corner_radius=12
     background.border_width=0 background.drawing=off)
   # All dashboard lines share the same hover and scroll handlers.
