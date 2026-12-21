@@ -53,6 +53,13 @@ def transcript(app, session, data):
         path = Path(path)
         if path.name != session + ".jsonl":
             return ""
+    elif app == "Cursor" and path:
+        root = (home / ".cursor/projects").resolve()
+        path = Path(path).resolve()
+        if (not path.is_relative_to(root) or len(path.relative_to(root).parts) != 4
+                or path.parent.parent.name != "agent-transcripts"
+                or path.parent.name != session or path.name != session + ".jsonl"):
+            return ""
     elif app == "Grok":
         root = home / ".grok/sessions"
         path = next(root.glob(f"*/{session}/chat_history.jsonl"), None)
@@ -82,6 +89,21 @@ def transcript(app, session, data):
                 continue
             content = payload.get("content", [])
             kind = "output_text"
+        elif app == "Cursor":
+            if not isinstance(row, dict) or row.get("role") == "user":
+                break
+            if row.get("role") != "assistant":
+                continue
+            message = row.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(content, list):
+                continue
+            for item in reversed(content):
+                if isinstance(item, dict) and item.get("type") == "text":
+                    preview = excerpt(item.get("text"))
+                    if preview:
+                        return preview
+            continue
         elif app == "Claude":
             message = row.get("message") or {}
             content = message.get("content", [])
@@ -129,7 +151,15 @@ def report(app):
         return
     msg = dict(block=block, app=app, session=session, event=event,
                call=data.get("tool_use_id") or data.get("toolUseId", ""))
-    if event not in ("Stop", "UserPromptSubmit", "CursorTool"):
+    if event == "CursorTool":
+        # Keep the lifecycle event even when the transcript is missing or unreadable.
+        try:
+            preview = transcript(app, data.get("conversation_id") or session, data)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            preview = ""
+        if preview:
+            msg["activity"] = preview
+    elif event not in ("Stop", "UserPromptSubmit"):
         if app in ("Cursor", "OpenCode"):
             preview = excerpt(data.get("text"))
         else:
