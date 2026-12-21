@@ -298,6 +298,7 @@ class Island:
             elapsed = max(0, int(time() - old["started"]))
             tick = monotonic()
             self.finished_at = [t for t in self.finished_at if tick - t < DONE_SECONDS] + [tick]
+            self.recent = [entry for entry in self.recent if entry[0] != block]
             self.recent.insert(0, (block, old["app"], title, f"{elapsed // 60:02}:{elapsed % 60:02}"))
             del self.recent[3:]
             if not any(a["state"] in ACTIVE for a in self.agents.values()):

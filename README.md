@@ -174,7 +174,7 @@ The active capsule stays 420 points wide. It trims introductory phrases and repe
 
 - Scroll over the capsule to select any active pane for ten seconds. A new request for input takes priority. Click to focus the displayed pane.
 - Hover to pause automatic cycling. The dashboard shows state counts and separate session, title and progress lines. The highlighted row marked `当前` identifies the focused Rex pane. Click any line to focus that pane. Click the idle summary to expand or collapse idle panes. Scroll over the dashboard to browse more than seven panes.
-- When the last active task finishes, a three-second notification shows its title and observed duration, or a count for simultaneous completions. The dashboard keeps up to three recent completions in memory. Clicking a record returns to its original pane if still available. The idle capsule shows counts by agent.
+- When the last active task finishes, a three-second notification shows its title and observed duration, or a count for simultaneous completions. The dashboard shows the latest completion for each of the three most recently finished panes. Clicking a record returns to its original pane if still available. The idle capsule shows counts by agent.
 
 Rex must be running and report program status. The widget never starts the Rex server.
 
