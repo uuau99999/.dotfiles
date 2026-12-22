@@ -7,6 +7,9 @@
     ".config/tmux/tmux-fzf".source = ../../.config/tmux/tmux-fzf;
     ".config/tmux/tmux-preview".source = ../../.config/tmux/tmux-preview;
     ".config/tmux/tmux-sessionizer".source = ../../.config/tmux/tmux-sessionizer;
+    # Lets persistent Rex picker layers detect a rebuilt sessionizer script.
+    ".config/tmux/tmux-sessionizer.version".text =
+      builtins.hashString "sha256" (builtins.readFile ../../.config/tmux/tmux-sessionizer);
     ".config/tmux/tmux-lastsession".source = ../../.config/tmux/tmux-lastsession;
     ".config/tmux/tmux-tldr".source = ../../.config/tmux/tmux-tldr;
     ".tmux/plugins/tpm".source = pkgs.fetchFromGitHub {

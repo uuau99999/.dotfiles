@@ -4,19 +4,119 @@
 # --rex-sessions picks an existing Rex session by ID.
 # Default mode talks to tmux. Pass --rex, or run inside a Rex terminal
 # (REX_BLOCK is set), to talk to Rex instead.
+#
+# --persistent keeps the Rex picker alive in its floating layer: after a pick
+# or cancel it minimizes itself and waits for the next trigger, so the layer,
+# terminal and shell are reused. --session-id passes the calling session so
+# the script does not need to ask Rex who it is.
 
 rex_mode=0
 sessions_only=0
-if [[ "${1:-}" == "--rex-sessions" ]]; then
-  rex_mode=1
-  sessions_only=1
-  shift
-elif [[ "${1:-}" == "--rex" ]]; then
-  rex_mode=1
-  shift
-elif [[ -n "${REX_BLOCK:-}" ]]; then
+persistent=0
+source_session_arg=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --rex-sessions)
+      rex_mode=1
+      sessions_only=1
+      shift
+      ;;
+    --rex)
+      rex_mode=1
+      shift
+      ;;
+    --persistent)
+      persistent=1
+      shift
+      ;;
+    --session-id)
+      if [[ $# -lt 2 ]]; then
+        echo "tmux-sessionizer: --session-id needs a value" >&2
+        exit 2
+      fi
+      source_session_arg="$2"
+      shift 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+if [[ "$rex_mode" -eq 0 && -n "${REX_BLOCK:-}" ]]; then
   rex_mode=1
 fi
+
+trim() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s\n' "$value"
+}
+
+expand_path() {
+  local path="$1"
+  case "$path" in
+    "~") printf '%s\n' "$HOME" ;;
+    # Literal "~/" prefix from ~/.tmux-repo, not a shell expansion.
+    "~/"*) printf '%s/%s\n' "$HOME" "${path#"~/"}" ;;
+    "\$HOME") printf '%s\n' "$HOME" ;;
+    "\$HOME/"*) printf '%s/%s\n' "$HOME" "${path#"\$HOME/"}" ;;
+    *) printf '%s\n' "$path" ;;
+  esac
+}
+
+read_repo_roots() {
+  local repo_file="$1"
+  local raw_line line path
+  roots=()
+  while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
+    line="$(trim "$raw_line")"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    path="$(expand_path "$line")"
+    if [[ -d "$path" ]]; then
+      roots+=("$path")
+    fi
+  done <"$repo_file"
+}
+
+# Print repository roots at depth 0-2 that contain .git (file or directory).
+# A repository directory is pruned, so nested repositories inside it are not
+# listed separately, matching the old find -exec test -e '{}/.git' ';' -prune.
+# Globbing avoids forking test(1) once per directory (~330ms -> ~16ms).
+list_repo_dirs() {
+  local root dir subdir
+  local -a found=()
+  shopt -s nullglob dotglob
+  for root in "$@"; do
+    [[ -d "$root" && ! -L "$root" ]] || continue
+    if [[ -e "$root/.git" ]]; then
+      found+=("$root")
+      continue
+    fi
+    for dir in "$root"/*/; do
+      dir="${dir%/}"
+      [[ -L "$dir" ]] && continue
+      [[ -d "$dir" ]] || continue
+      if [[ -e "$dir/.git" ]]; then
+        found+=("$dir")
+        continue
+      fi
+      for subdir in "$dir"/*/; do
+        subdir="${subdir%/}"
+        [[ -L "$subdir" ]] && continue
+        [[ -d "$subdir" ]] || continue
+        if [[ -e "$subdir/.git" ]]; then
+          found+=("$subdir")
+        fi
+      done
+    done
+  done
+  if [[ ${#found[@]} -gt 0 ]]; then
+    printf '%s\n' "${found[@]}" | sort -u
+  fi
+}
 
 if [[ "$rex_mode" -eq 1 ]]; then
   set -euo pipefail
@@ -68,25 +168,6 @@ if [[ "$rex_mode" -eq 1 ]]; then
     export PATH
   }
 
-  trim() {
-    local value="$1"
-    value="${value#"${value%%[![:space:]]*}"}"
-    value="${value%"${value##*[![:space:]]}"}"
-    printf '%s\n' "$value"
-  }
-
-  expand_path() {
-    local path="$1"
-    case "$path" in
-      "~") printf '%s\n' "$HOME" ;;
-      # Literal "~/" prefix from ~/.tmux-repo, not a shell expansion.
-      "~/"*) printf '%s/%s\n' "$HOME" "${path#"~/"}" ;;
-      "\$HOME") printf '%s\n' "$HOME" ;;
-      "\$HOME/"*) printf '%s/%s\n' "$HOME" "${path#"\$HOME/"}" ;;
-      *) printf '%s\n' "$path" ;;
-    esac
-  }
-
   list_sessions_json() {
     local output
     if output="$(rex ls --json)"; then
@@ -122,6 +203,52 @@ if [[ "$rex_mode" -eq 1 ]]; then
     ' <<<"$json"
   }
 
+  read_picker_version() {
+    local file="$HOME/.config/tmux/tmux-sessionizer.version"
+    local version=""
+    if [[ -r "$file" ]]; then
+      version="$(<"$file")"
+    fi
+    printf '%s' "${version//$'\n'/}"
+  }
+
+  cleanup_picker_state() {
+    if [[ -n "${idle_file:-}" ]]; then
+      rm -f "$idle_file" 2>/dev/null || true
+    fi
+  }
+
+  find_own_layer_id() {
+    local view
+    [[ -n "${source_id:-}" && -n "${REX_BLOCK:-}" ]] || return 1
+    view="$(rex api call -s "$source_id" session.view 2>/dev/null)" || return 1
+    jq -r --arg block "$REX_BLOCK" '
+      [ .windows[]?.layers[]?
+        | select((.kind // "") == "floating")
+        | select(any(.blocks[]?; .block_id == $block))
+        | .layer_id ]
+      | .[0] // empty
+    ' <<<"$view"
+  }
+
+  minimize_picker_layer() {
+    local layer_id="${own_layer_id_cache:-}"
+    if [[ -z "$layer_id" ]]; then
+      layer_id="$(find_own_layer_id)" || return 1
+      own_layer_id_cache="$layer_id"
+    fi
+    [[ -n "$layer_id" ]] || return 1
+    printf '{"layer_id":"%s","state":"minimized"}' "$layer_id" |
+      rex api call -s "$source_id" session.set_layer_state - >/dev/null 2>&1
+  }
+
+  # Capture the blocking/source session once. The picker block belongs to it
+  # even when the app client attaches to several sessions.
+  source_id="$source_session_arg"
+  if [[ -z "$source_id" && -n "${REX_BLOCK:-}" ]]; then
+    source_id="$(rex whoami --json | jq -r '.session_id // empty')" || source_id=""
+  fi
+
   setup_rex_path
 
   for dep in fzf jq rex; do
@@ -130,149 +257,175 @@ if [[ "$rex_mode" -eq 1 ]]; then
     fi
   done
 
-  # The picker block belongs to the source session, even when the app
-  # client attaches to several sessions. Capture it before the layer exits.
-  source_id=""
-  if [[ -n "${REX_BLOCK:-}" ]]; then
-    source_id="$(rex whoami --json | jq -r '.session_id // empty')" || source_id=""
-  fi
-
-  # The first two entries remain the toggle pair read by Rex Lua.
-  pair="$HOME/.config/rex/picker-pair"
-  history=""
-  if [[ -r "$pair" ]]; then
-    history="$(cat "$pair")"
+  own_layer_id_cache=""
+  picker_version="$(read_picker_version)"
+  idle_file=""
+  if [[ "$persistent" -eq 1 && -n "${REX_BLOCK:-}" ]]; then
+    state_dir="$HOME/.cache/rex-picker"
+    mkdir -p "$state_dir" 2>/dev/null || true
+    idle_file="$state_dir/${REX_BLOCK//:/_}.idle"
+    trap cleanup_picker_state EXIT
+    trap 'exit 0' HUP INT TERM
+  else
+    persistent=0
   fi
 
   if [[ "$sessions_only" -eq 1 ]]; then
     # The fzf preview shell may reset PATH during startup.
     REX_PREVIEW_BIN="$(type -P rex)"
     export REX_PREVIEW_BIN
-    if ! sessions_json="$(list_sessions_json)"; then
-      pause_and_fail "tmux-sessionizer: could not list Rex sessions"
-    fi
-    candidates="$(jq -r --arg current "$source_id" --arg history "$history" '
-      ($history | split("\n")) as $recent
-      | .sessions
-      | sort_by(.session_id as $id |
-          if $id == $current then ($recent | length) + 1
-          else ($recent | index($id) // length) end)
-      | .[] | [.session_id, (.label // .session_id)] | @tsv
-    ' <<<"$sessions_json")"
-    [[ -n "$candidates" ]] || exit 0
-    selected="$(printf '%s\n' "$candidates" | fzf \
-      --layout=default --delimiter=$'\t' --with-nth=2.. --prompt='rex sessions> ' \
-      --preview 'env -u REX_BLOCK "$REX_PREVIEW_BIN" capture -s {1} --trim | tail -n 80' --preview-window=right:60%)" || exit 0
-    [[ -n "$selected" ]] || exit 0
-    session_id="${selected%%$'\t'*}"
-    label="${selected#*$'\t'}"
-  else
-    repo_file="${HOME}/.tmux-repo"
-    if [[ ! -f "$repo_file" ]]; then
-      pause_and_fail "tmux-sessionizer: $repo_file file not found"
+  fi
+
+  run_rex_picker_once() {
+    local pair="$HOME/.config/rex/picker-pair"
+    local history=""
+    if [[ -r "$pair" ]]; then
+      history="$(cat "$pair")"
     fi
 
-    roots=()
-    while IFS= read -r raw_line || [[ -n "$raw_line" ]]; do
-      line="$(trim "$raw_line")"
-      [[ -z "$line" || "$line" == \#* ]] && continue
-      path="$(expand_path "$line")"
-      if [[ -d "$path" ]]; then
-        roots+=("$path")
+    local sessions_json="" candidates="" selected="" session_id="" label=""
+
+    if [[ "$sessions_only" -eq 1 ]]; then
+      if ! sessions_json="$(list_sessions_json)"; then
+        pause_and_fail "tmux-sessionizer: could not list Rex sessions"
       fi
-    done <"$repo_file"
-
-    if [[ ${#roots[@]} -eq 0 ]]; then
-      pause_and_fail "tmux-sessionizer: no existing directories listed in $repo_file"
-    fi
-
-    repos=()
-    while IFS= read -r repo; do
-      [[ -n "$repo" ]] && repos+=("$repo")
-    done < <(
-      find "${roots[@]}" \
-        -mindepth 0 \
-        -maxdepth 2 \
-        -type d \
-        -exec test -e '{}/.git' ';' \
-        -prune \
-        -print 2>/dev/null | sort -u
-    )
-
-    if [[ ${#repos[@]} -eq 0 ]]; then
-      pause_and_fail "tmux-sessionizer: no Git directories found"
-    fi
-
-    preview_script="${HOME}/.config/tmux/tmux-preview"
-    selected="$(
-      printf '%s\n' "${repos[@]}" |
-        fzf --prompt='rex session> ' --preview "$preview_script {}"
-    )" || exit 0
-
-    [[ -n "$selected" ]] || exit 0
-
-    if [[ ! -d "$selected" ]]; then
-      pause_and_fail "tmux-sessionizer: $selected not found"
-    fi
-
-    if [[ "$selected" != /* ]]; then
-      selected="$(cd "$selected" && pwd)"
-    fi
-
-    label="$(basename "$selected")"
-    if ! sessions_json="$(list_sessions_json)"; then
-      pause_and_fail "tmux-sessionizer: could not list Rex sessions (rex ls --json / rex session ls --json)"
-    fi
-    session_id="$(find_session_id "$sessions_json" "$label")"
-
-    if [[ -z "$session_id" ]]; then
-      if ! create_json="$(rex new "$label" --cwd "$selected" --json)"; then
-        pause_and_fail "tmux-sessionizer: rex new failed for '$label'"
+      candidates="$(jq -r --arg current "$source_id" --arg history "$history" '
+        ($history | split("\n")) as $recent
+        | .sessions
+        | sort_by(.session_id as $id |
+            if $id == $current then ($recent | length) + 1
+            else ($recent | index($id) // length) end)
+        | .[] | [.session_id, (.label // .session_id)] | @tsv
+      ' <<<"$sessions_json")"
+      [[ -n "$candidates" ]] || return 0
+      selected="$(printf '%s\n' "$candidates" | fzf \
+        --layout=default --delimiter=$'\t' --with-nth=2.. --prompt='rex sessions> ' \
+        --preview 'env -u REX_BLOCK "$REX_PREVIEW_BIN" capture -s {1} --trim | tail -n 80' --preview-window=right:60%)" || return 0
+      [[ -n "$selected" ]] || return 0
+      session_id="${selected%%$'\t'*}"
+      label="${selected#*$'\t'}"
+    else
+      local repo_file="${HOME}/.tmux-repo"
+      if [[ ! -f "$repo_file" ]]; then
+        pause_and_fail "tmux-sessionizer: $repo_file file not found"
       fi
-      session_id="$(jq -r '.session_id // empty' <<<"$create_json")"
+
+      local roots=()
+      read_repo_roots "$repo_file" || true
+
+      if [[ ${#roots[@]} -eq 0 ]]; then
+        pause_and_fail "tmux-sessionizer: no existing directories listed in $repo_file"
+      fi
+
+      local repos=()
+      local repo
+      while IFS= read -r repo; do
+        [[ -n "$repo" ]] && repos+=("$repo")
+      done < <(list_repo_dirs "${roots[@]}")
+
+      if [[ ${#repos[@]} -eq 0 ]]; then
+        pause_and_fail "tmux-sessionizer: no Git directories found"
+      fi
+
+      local preview_script="${HOME}/.config/tmux/tmux-preview"
+      selected="$(
+        printf '%s\n' "${repos[@]}" |
+          fzf --prompt='rex session> ' --preview "$preview_script {}"
+      )" || return 0
+
+      [[ -n "$selected" ]] || return 0
+
+      if [[ ! -d "$selected" ]]; then
+        pause_and_fail "tmux-sessionizer: $selected not found"
+      fi
+
+      if [[ "$selected" != /* ]]; then
+        selected="$(cd "$selected" && pwd)"
+      fi
+
+      label="$(basename "$selected")"
+      if ! sessions_json="$(list_sessions_json)"; then
+        pause_and_fail "tmux-sessionizer: could not list Rex sessions (rex ls --json / rex session ls --json)"
+      fi
+      session_id="$(find_session_id "$sessions_json" "$label")"
+
       if [[ -z "$session_id" ]]; then
-        if ! sessions_json="$(list_sessions_json)"; then
-          pause_and_fail "tmux-sessionizer: created session '$label' but could not list sessions"
+        local create_json=""
+        if ! create_json="$(rex new "$label" --cwd "$selected" --json)"; then
+          pause_and_fail "tmux-sessionizer: rex new failed for '$label'"
         fi
-        session_id="$(find_session_id "$sessions_json" "$label")"
-      fi
-      if [[ -z "$session_id" ]]; then
-        pause_and_fail "tmux-sessionizer: created session '$label' but could not read its id
+        session_id="$(jq -r '.session_id // empty' <<<"$create_json")"
+        if [[ -z "$session_id" ]]; then
+          if ! sessions_json="$(list_sessions_json)"; then
+            pause_and_fail "tmux-sessionizer: created session '$label' but could not list sessions"
+          fi
+          session_id="$(find_session_id "$sessions_json" "$label")"
+        fi
+        if [[ -z "$session_id" ]]; then
+          pause_and_fail "tmux-sessionizer: created session '$label' but could not read its id
 ${create_json}"
+        fi
       fi
     fi
-  fi
 
-  client_id="${REX_CLIENT:-}"
-  if [[ -z "$client_id" ]]; then
-    if ! clients_json="$(rex client ls --json)"; then
-      pause_and_fail "tmux-sessionizer: rex client ls --json failed"
+    local client_id="${REX_CLIENT:-}"
+    if [[ -z "$client_id" ]]; then
+      local clients_json
+      if ! clients_json="$(rex client ls --json)"; then
+        pause_and_fail "tmux-sessionizer: rex client ls --json failed"
+      fi
+      client_id="$(pick_app_client "$clients_json")"
     fi
-    client_id="$(pick_app_client "$clients_json")"
-  fi
-  if [[ -z "$client_id" ]]; then
-    pause_and_fail "tmux-sessionizer: no Rex app client found. Open Rex and retry."
-  fi
+    if [[ -z "$client_id" ]]; then
+      pause_and_fail "tmux-sessionizer: no Rex app client found. Open Rex and retry."
+    fi
 
-  if ! select_output="$(rex -C "$client_id" "do" session.select session_id="$session_id" 2>&1)"; then
-    pause_and_fail "tmux-sessionizer: could not switch to session '$label'
+    local select_output=""
+    if ! select_output="$(rex -C "$client_id" "do" session.select session_id="$session_id" 2>&1)"; then
+      pause_and_fail "tmux-sessionizer: could not switch to session '$label'
 ${select_output}
 
 Enable Remote Control in Rex Settings > General, then retry."
+    fi
+
+    if [[ -n "$source_id" && "$source_id" != "$session_id" ]]; then
+      local tmp
+      if tmp="$(mktemp "$pair.XXXXXX")"; then
+        # Keep live IDs only, preserving the relative order of older switches.
+        jq -r --arg target "$session_id" --arg source "$source_id" --arg history "$history" '
+          [.sessions[].session_id] as $live
+          | reduce ($history | split("\n"))[] as $id
+              ([$target, $source];
+               if index($id) or ($live | index($id)) == null then . else . + [$id] end)
+          | .[]
+        ' <<<"$sessions_json" > "$tmp" && mv -f "$tmp" "$pair" || true
+      fi
+    fi
+    return 0
+  }
+
+  if [[ "$persistent" -eq 1 ]]; then
+    while true; do
+      run_rex_picker_once
+      if [[ -w /dev/tty ]]; then
+        printf '\033[?25h\033[2J\033[H' >/dev/tty 2>/dev/null || true
+      fi
+      if ! minimize_picker_layer; then
+        exit 0
+      fi
+      if [[ -n "$idle_file" ]]; then
+        printf 'idle:%s\n' "$picker_version" > "$idle_file" 2>/dev/null || true
+      fi
+      if ! IFS= read -r _trigger; then
+        exit 0
+      fi
+      if [[ -n "$idle_file" ]]; then
+        printf 'running\n' > "$idle_file" 2>/dev/null || true
+      fi
+    done
   fi
 
-  if [[ -n "$source_id" && "$source_id" != "$session_id" ]]; then
-    if tmp="$(mktemp "$pair.XXXXXX")"; then
-      # Keep live IDs only, preserving the relative order of older switches.
-      jq -r --arg target "$session_id" --arg source "$source_id" --arg history "$history" '
-        [.sessions[].session_id] as $live
-        | reduce ($history | split("\n"))[] as $id
-            ([$target, $source];
-             if index($id) or ($live | index($id)) == null then . else . + [$id] end)
-        | .[]
-      ' <<<"$sessions_json" > "$tmp" && mv -f "$tmp" "$pair"
-    fi
-  fi
+  run_rex_picker_once
   exit 0
 fi
 
@@ -281,25 +434,35 @@ if [[ ! -f ~/.tmux-repo ]]; then
   exit 0
 fi
 
-to_find_path=$(echo $(sed "s|~|$HOME|g" ~/.tmux-repo | tr -s '\n' ' '))
+roots=()
+read_repo_roots "$HOME/.tmux-repo"
 
-search_paths=$(find $to_find_path -mindepth 0 -maxdepth 2 -type d -exec [ -e '{}/.git' ] ';' -prune -print)
+repos=()
+while IFS= read -r repo; do
+  [[ -n "$repo" ]] && repos+=("$repo")
+done < <(list_repo_dirs "${roots[@]}")
 
-selected=$(echo ${search_paths[@]} | tr ' ' '\n' | fzf --preview "~/.config/tmux/tmux-preview {}")
+selected=""
+if [[ ${#repos[@]} -gt 0 ]]; then
+  selected="$(
+    printf '%s\n' "${repos[@]}" |
+      fzf --preview "$HOME/.config/tmux/tmux-preview {}"
+  )" || true
+fi
 
-if [[ -z $selected ]]; then
+if [[ -z "$selected" ]]; then
   exit 0
 fi
 
-if [[ ! -d $selected ]]; then
+if [[ ! -d "$selected" ]]; then
   echo "$selected not found"
   exit 0
 fi
 
 selected_name=$(basename "$selected" | tr . _)
 
-if ! tmux has-session -t=$selected_name 2>/dev/null; then
-  tmux new-session -ds $selected_name -c $selected "nvim"
+if ! tmux has-session -t="$selected_name" 2>/dev/null; then
+  tmux new-session -ds "$selected_name" -c "$selected" "nvim"
 fi
 
-tmux list-sessions -F '#{session_attached}' | grep -q 1 && tmux switch-client -t $selected_name || tmux attach-session -t $selected_name
+tmux list-sessions -F '#{session_attached}' | grep -q 1 && tmux switch-client -t "$selected_name" || tmux attach-session -t "$selected_name"

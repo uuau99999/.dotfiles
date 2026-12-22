@@ -241,6 +241,24 @@ local function find_floating_layer(view, label)
   end
 end
 
+-- Pickers belong to the active window: floating layers are scoped to a
+-- window, so a picker opened in another tab must not move focus back there.
+local function find_window_floating_layer(view, window_id, label)
+  for _, window in ipairs((view and view.windows) or {}) do
+    if not window_id or window.window_id == window_id then
+      for _, layer in ipairs(window.layers or {}) do
+        if layer.kind == "floating" then
+          for _, block in ipairs(layer.blocks or {}) do
+            if block.label == label then
+              return window, layer
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
 local function toggle_floating(label, make_layout)
   local view = rex.session.view{}
   local _, layer = find_floating_layer(view, label)
@@ -318,20 +336,92 @@ rex.action{
   end,
 }
 
--- prefix+f/p open shell pickers in floating layers. Reuse an already
--- open layer so a second press does not start another picker. pick_git_session
--- stays defined above, unbound, so the native palette can be restored later.
-local function open_shell_picker(label, mode)
+local function read_first_line(path)
+  local f = io.open(path, "r")
+  if not f then return nil end
+  local line = f:read("*l")
+  f:close()
+  return line or ""
+end
+
+local function picker_idle_path(block_id)
+  local name = string.gsub(block_id, ":", "_")
+  return home .. "/.cache/rex-picker/" .. name .. ".idle"
+end
+
+local function picker_expected_idle()
+  local version = read_first_line(home .. "/.config/tmux/tmux-sessionizer.version")
+  return "idle:" .. (version or "")
+end
+
+-- prefix+f/p open shell pickers in floating layers. A finished picker stays
+-- alive, minimized, and waits for the next trigger so its layer, terminal and
+-- shell are reused. pick_git_session stays defined above, unbound, so the
+-- native palette can be restored later.
+local function open_shell_picker(ctx, label, mode)
   local view = rex.session.view{}
-  local _, layer = find_floating_layer(view, label)
+  local session_id = (view and view.session_id) or (ctx and ctx.session_id)
+  local window_id = view and view.active_window_id
+  local _, layer = find_window_floating_layer(view, window_id, label)
   if layer then
-    local ok, err = rex.session.set_layer_state{
-      layer_id = layer.layer_id,
-      state = "normal",
-      focus = true,
-    }
-    if not ok then error(err or (label .. ": focus failed"), 0) end
-    return
+    local block = layer.blocks and layer.blocks[1]
+    local block_id = block and block.block_id
+    local idle_state = block_id and read_first_line(picker_idle_path(block_id))
+    local expected_idle = picker_expected_idle()
+    local stale = idle_state ~= nil
+      and idle_state:sub(1, 5) == "idle:"
+      and idle_state ~= expected_idle
+
+    if stale then
+      local closed, close_err = rex.session.close_layer{
+        session_id = session_id,
+        layer_id = layer.layer_id,
+      }
+      if not closed then error(close_err or (label .. ": close stale layer failed"), 0) end
+      if block_id then os.remove(picker_idle_path(block_id)) end
+    elseif layer.state == "minimized" and block_id and idle_state == expected_idle then
+      local ok, err = rex.session.set_layer_state{
+        layer_id = layer.layer_id,
+        state = "normal",
+        focus = true,
+      }
+      if not ok then error(err or (label .. ": focus failed"), 0) end
+      local sent, send_err = rex.call("block.event", {
+        session_id = session_id,
+        block_id = block_id,
+        event = {
+          type = "paste",
+          payload = { text = "x\n" },
+        },
+      })
+      if sent then return end
+      rex.log("warn", label .. ": trigger failed: " .. tostring(send_err))
+      rex.session.close_layer{
+        session_id = session_id,
+        layer_id = layer.layer_id,
+      }
+      os.remove(picker_idle_path(block_id))
+      -- Fall through and create a fresh picker layer.
+    else
+      local ok, err = rex.session.set_layer_state{
+        layer_id = layer.layer_id,
+        state = "normal",
+        focus = true,
+      }
+      if not ok then error(err or (label .. ": focus failed"), 0) end
+      return
+    end
+  end
+
+  local command = {
+    "bash",
+    home .. "/.config/tmux/tmux-sessionizer",
+    mode,
+    "--persistent",
+  }
+  if session_id and session_id ~= "" then
+    command[#command + 1] = "--session-id"
+    command[#command + 1] = session_id
   end
 
   -- session.new_layer has no animation flag. Rex config settings via rex.set
@@ -339,10 +429,11 @@ local function open_shell_picker(label, mode)
   local r, err = rex.session.new_layer{
     bounds = { 0.04, 0.04, 0.92, 0.92 },
     focus = true,
+    window_id = window_id,
     layout = rex.layout.block{
       flavor = "com.superlogical.terminal.shell",
       options = {
-        command = { "bash", home .. "/.config/tmux/tmux-sessionizer", mode },
+        command = command,
         shell = "none",
         cwd = current_pwd(),
       },
@@ -358,14 +449,14 @@ rex.action{
   name = "open_session_picker",
   title = "Session: Pick Existing Session (fzf)",
   category = "Session",
-  run = function(ctx) open_shell_picker("session-picker", "--rex-sessions") end,
+  run = function(ctx) open_shell_picker(ctx, "session-picker", "--rex-sessions") end,
 }
 
 rex.action{
   name = "open_sessionizer",
   title = "Session: Open Git Sessionizer",
   category = "Session",
-  run = function(ctx) open_shell_picker("sessionizer", "--rex") end,
+  run = function(ctx) open_shell_picker(ctx, "sessionizer", "--rex") end,
 }
 
 rex.bind("ctrl+q>f", "open_session_picker")

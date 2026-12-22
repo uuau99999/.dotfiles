@@ -24,6 +24,14 @@ in
   home-manager.backupFileExtension = "backup";
   system.primaryUser = user;
 
+  # zsh starts compinit and the suse prompt theme in /etc/zshrc. home-manager's
+  # oh-my-zsh runs compinit itself and starship sets PROMPT, so skip both here
+  # (keep promptinit and prompt_sp).
+  programs.zsh = {
+    enableGlobalCompInit = false;
+    promptInit = "autoload -U promptinit && promptinit && setopt prompt_sp";
+  };
+
   system.defaults = {
     dock.autohide = true;
     dock.orientation = "bottom";

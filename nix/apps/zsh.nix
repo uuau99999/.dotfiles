@@ -137,6 +137,10 @@ in
 
     '';
     envExtra = ''
+      # oh-my-zsh runs compinit itself. Skip compaudit over the trusted
+      # Nix/Homebrew fpath entries to avoid its scan (~10ms) on each shell.
+      export ZSH_DISABLE_COMPFIX=true
+
       # Deduplicate inherited fpath/FPATH before /etc/zshrc runs compinit.
       # A duplicated fpath changes compinit's completion-file count, making it
       # consider ~/.zcompdump stale and regenerate it on every shell startup.
@@ -161,7 +165,9 @@ in
         fi
       }
 
-      if command -v fnm &>/dev/null; then
+      # Interactive shells get `fnm env --use-on-cd` in ~/.zshrc.home-manager,
+      # so only pay for the base environment in non-interactive shells.
+      if [[ ! -o interactive ]] && command -v fnm &>/dev/null; then
         __dotfiles_eval_fnm_env
       fi
     '';
