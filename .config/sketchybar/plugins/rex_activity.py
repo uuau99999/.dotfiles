@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import subprocess
 import sys
 
 SOCK = str(Path.home() / "Library/Caches/sketchybar-rex/events.sock")
@@ -128,6 +129,25 @@ def transcript(app, session, data):
     return ""
 
 
+def cursor_pid():
+    """Find the nearest CLI, skipping hook shells without reading command arguments."""
+    pid = os.getppid()
+    try:
+        for _ in range(5):
+            if pid <= 1:
+                break
+            row = subprocess.check_output(
+                ["/bin/ps", "-p", str(pid), "-o", "ppid=,comm="],
+                text=True, timeout=0.2, stderr=subprocess.DEVNULL)
+            parent, path = row.strip().split(None, 1)
+            if Path(path).name in ("agent", "cursor-agent") or "/cursor-agent/versions/" in path:
+                return pid
+            pid = int(parent)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def cursor_title_context(data):
     if data.get("is_background_agent") or data.get("agent_id") or data.get("parent_session_id"):
         return
@@ -175,6 +195,8 @@ def report(app):
         return
     msg = dict(block=block, app=app, session=session, event=event,
                call=data.get("tool_use_id") or data.get("toolUseId", ""))
+    if app == "Cursor":
+        msg["cursor_pid"] = cursor_pid()
     if event == "CursorTool":
         # Keep the lifecycle event even when the transcript is missing or unreadable.
         try:

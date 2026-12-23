@@ -198,6 +198,23 @@ def agent(records):
         return min(choices, key=lambda r: (ORDER.index(r["state"]), stamp(r)))
 
 
+def cursor_store_owner(pid, session):
+    """Return None if ownership is unknown. Never open the chat database."""
+    if not isinstance(session, str) or not re.fullmatch(r"[\w-]{8,100}", session):
+        return None
+    try:
+        paths = list((Path.home() / ".cursor/chats").glob(f"*/{session}/store.db"))
+        if len(paths) == 1:
+            owners = subprocess.check_output(
+                ["/usr/sbin/lsof", "-nP", "-t", str(paths[0])],
+                timeout=0.5, text=True, stderr=subprocess.DEVNULL).split()
+            if owners:
+                return str(pid) in owners
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
 def cursor_turn_ended(session, since):
     """Recover a missed Stop only from a fresh terminal record in the main chat."""
     if not isinstance(session, str) or not re.fullmatch(r"[\w-]{8,100}", session):
@@ -316,7 +333,8 @@ class Island:
             saved = self.running.get(block)
             if (match[0] == "Cursor" and isinstance(saved, list) and len(saved) == 3
                     and saved[0] == match[1] and isinstance(saved[1], str)
-                    and isinstance(saved[2], (float, int)) and 0 < saved[2] <= time()):
+                    and isinstance(saved[2], (float, int)) and 0 < saved[2] <= time()
+                    and cursor_store_owner(match[1], saved[1]) is not False):
                 record.update(state="working", session=saved[1], since=saved[2])
             self.fallback[block] = record
 
@@ -471,6 +489,15 @@ class Island:
         fallback = self.fallback.get(bid)
         if fallback and fallback["app"] == msg["app"]:
             event, session = msg["event"], msg["session"]
+            if msg["app"] == "Cursor":
+                # A detached CLI may inherit REX_BLOCK from a completely different chat.
+                pid = fallback["owner"][1]
+                sender = msg.get("cursor_pid")
+                if sender is not None and sender != pid:
+                    return
+                if sender is None and event != "Stop" and fallback.get("session") != session:
+                    if cursor_store_owner(pid, session) is not True:
+                        return
             if (event == "CursorTool" and fallback["state"] == "working"
                     and fallback.get("session") != session):
                 return
