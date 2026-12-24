@@ -149,7 +149,7 @@ Spaceman uses explicit bindings only (`defaults = false`). Named workspaces `A`�
 
 SketchyBar runs on the main display. The song and cover appear between the Apple menu and the workspace numbers. Each numbered item shows one icon per tiled or floating window. The current workspace stays highlighted even when empty. Click a number to switch. The label `0` selects workspace 10. Rex uses the terminal glyph and Codex uses the OpenAI glyph.
 
-Hover over the song to center the controls below its title, or enter from the cover to align them to the title’s right edge. The controls stay in place while moving to a button and close when the pointer leaves. The button shows the next action. Homebrew supplies `media-control` for playback state and `nowplaying-cli` for metadata.
+Hover over the song to center the controls below its title, or enter from the cover to align them to the title’s right edge. The controls stay in place while moving to a button and close when the pointer leaves. The button shows the next action. Homebrew supplies `media-control` for playback state and `nowplaying-cli` for metadata. After five minutes without active playback the song and cover hide, and they return when playback resumes.
 
 Spaceman assigns all ten workspaces to `main` with `per_display_workspaces = false`. Existing writable configs need a one-time update for this routing. Run `spaceman config set per_display_workspaces false` followed by `for i in {1..10}; do spaceman workspaces assign "$i" main; done` in zsh. Check with `spaceman workspaces list`. After rebuilding, run `sketchybar --reload`.
 

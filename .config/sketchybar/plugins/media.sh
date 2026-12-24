@@ -4,6 +4,9 @@ source "$CONFIG_DIR/icons.sh"
 cache="$HOME/Library/Caches/sketchybar-media"
 mkdir -p "$cache"
 
+# Hide the media item after this many seconds with no active playback
+IDLE_TIMEOUT=300
+
 
 # ===== Player Detection & Control Abstraction =====
 
@@ -121,7 +124,41 @@ shuffle() {
 
 # ===== Display Update =====
 
+is_playing() {
+  local state
+  state=$(/opt/homebrew/bin/media-control get 2>/dev/null | jq -r '.playing // empty' 2>/dev/null)
+  case "$state" in
+    true)  return 0 ;;
+    false) return 1 ;;
+  esac
+  # Fallback when media-control reports no active session
+  state=$(nowplaying-cli get playbackRate 2>/dev/null | head -1)
+  case "$state" in
+    1) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 update() {
+  # Hide the item when nothing has been playing for IDLE_TIMEOUT seconds.
+  # Polling keeps running because media.name has updates=on, so playback
+  # resuming will bring the item back on the next tick.
+  local now last_played
+  now=$(date +%s)
+  if is_playing; then
+    echo "$now" > "$cache/last_played"
+  else
+    last_played=$(cat "$cache/last_played" 2>/dev/null)
+    case "$last_played" in ''|*[!0-9]*) last_played=0 ;; esac
+    if [ $((now - last_played)) -gt $IDLE_TIMEOUT ]; then
+      : > "$cache/hover"
+      sketchybar -m --animate sin 10 \
+        --set media.name drawing=off icon.drawing=off popup.drawing=off \
+        --set media.cover drawing=off
+      return
+    fi
+  fi
+
   PLAYER=$(get_active_player)
 
   # Dual-channel: Spotify native event (instant) vs nowplaying-cli (universal)
