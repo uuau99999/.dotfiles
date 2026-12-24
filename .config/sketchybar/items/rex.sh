@@ -16,8 +16,6 @@ setup_rex() {
     label.shadow.drawing=off label.font="OpenMono Nerd:Bold:13.0"
     background.height=25 background.corner_radius=12 background.border_width=0
     background.color="$BG0" padding_left=6 padding_right=10
-    popup.align=right popup.height=27 popup.background.color="$BG0"
-    popup.background.border_width=0 popup.background.corner_radius=12
     --subscribe rex.agents mouse.entered mouse.exited mouse.scrolled)
   # App-font ligatures and numeric counts require separate text fields.
   local groups=()
@@ -31,7 +29,9 @@ setup_rex() {
   done
   args+=(--add bracket rex.summary rex.duration rex.agents "${groups[@]}" --set rex.summary
     background.color=0xff363b52 background.height=25 background.corner_radius=12
-    background.border_width=0 background.drawing=off)
+    background.border_width=0 background.drawing=off
+    popup.align=center popup.height=27 popup.background.color="$BG0"
+    popup.background.border_width=0 popup.background.corner_radius=12)
   # All dashboard lines share the same hover and scroll handlers.
   local line name
   local lines=(overview stats)
@@ -45,7 +45,7 @@ setup_rex() {
   lines+=(history recent.0 recent.1 recent.2)
   for line in "${lines[@]}"; do
     name="rex.$line"
-    args+=(--add item "$name" popup.rex.agents --set "$name"
+    args+=(--add item "$name" popup.rex.summary --set "$name"
       script="$script" drawing=off updates=on width=410
       background.height=28 background.corner_radius=0 background.border_width=0
       icon.drawing=off label.padding_left=15 label.padding_right=12 label.shadow.drawing=off

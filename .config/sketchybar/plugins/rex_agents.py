@@ -670,7 +670,10 @@ class Island:
                             "label.padding_right=" + ("12" if index == 0 else "3"),
                             "icon=" + glyph,
                             "icon.color=" + ACCENTS[app], f"label={count}")
-        fields["rex.summary"] = ("background.drawing=" + ("on" if groups or completing else "off"),)
+        # Anchor the popup to the full capsule bracket so it centers over
+        # idle groups and the completion timer as well as the active pill.
+        fields["rex.summary"] = ("background.drawing=" + ("on" if groups or completing else "off"),
+                                 "popup.drawing=" + ("on" if self.hover and ids else "off"))
         if current:
             r = agents[current]
             state = r["state"]
@@ -799,8 +802,7 @@ class Island:
             "label.padding_left=" + ("6" if groups else "2" if current or completing else "11"),
             "width=" + width, "align=left", "label.font=" + font,
             "icon=" + icon, "label=" + label, "background.color=" + color,
-            "icon.color=" + (COLORS["done"] if completing else ink), "label.color=" + ink,
-            "popup.drawing=" + ("on" if self.hover and ids else "off"))
+            "icon.color=" + (COLORS["done"] if completing else ink), "label.color=" + ink)
         self.apply(fields, phase, ink)
 
     def apply(self, fields, phase, ink):
@@ -860,8 +862,9 @@ def serve():
                 # and redraw from scratch once the popup is registered again.
                 try:
                     item = json.loads(subprocess.check_output([BAR, "--query", "rex.agents"], timeout=3))
+                    summary = json.loads(subprocess.check_output([BAR, "--query", "rex.summary"], timeout=3))
                     script = item["scripting"]["script"]
-                    items = item["popup"]["items"]
+                    items = summary["popup"]["items"]
                     if __file__ not in script:
                         return
                     bar_ready = "rex.recent.2" in items

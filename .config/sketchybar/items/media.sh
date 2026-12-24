@@ -4,8 +4,23 @@ source "$CONFIG_DIR/colors.sh" # Loads all defined colors
 SPOTIFY_EVENT="com.spotify.client.PlaybackStateChanged"
 
 sketchybar --add event spotify_change $SPOTIFY_EVENT \
-  --add item media.name left \
+  --add item media.cover right \
+  --set media.cover icon.drawing=off script="$PLUGIN_DIR/media.sh" \
+  label.drawing=off \
+  padding_left=3 \
+  padding_right=13 \
+  background.image.scale=0.04 \
+  background.color="$TRANSPARENT" \
+  drawing=off \
+  background.image.corner_radius=20 \
+  shadow=off \
+  ignore_association=on \
+  \
+  --subscribe media.cover mouse.entered mouse.exited \
+  --add item media.name right \
   --set media.name script="$PLUGIN_DIR/media.sh" \
+  padding_left=8 \
+  padding_right=3 \
   popup.drawing=off \
   popup.horizontal=on \
   popup.align=center \
@@ -19,17 +34,6 @@ sketchybar --add event spotify_change $SPOTIFY_EVENT \
   ignore_association=on \
   --subscribe media.name mouse.entered mouse.exited \
   \
-  --add item media.cover left \
-  --set media.cover icon.drawing=off script="$PLUGIN_DIR/media.sh" \
-  label.drawing=off \
-  background.image.scale=0.04 \
-  background.color="$TRANSPARENT" \
-  drawing=off \
-  background.image.corner_radius=20 \
-  shadow=off \
-  ignore_association=on \
-  \
-  --subscribe media.cover mouse.entered mouse.exited \
   --add item media.back popup.media.name \
   --set media.back icon=$MEDIA_BACK \
   icon.padding_left=5 \

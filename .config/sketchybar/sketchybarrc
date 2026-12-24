@@ -68,7 +68,6 @@ sketchybar --default "${defaults[@]}"
 
 # Left
 source "$ITEM_DIR/apple.sh"
-source "$ITEM_DIR/media.sh"
 source "$ITEM_DIR/spaceman.sh"
 source "$ITEM_DIR/front_app.sh"
 #source "$ITEM_DIR/yabai.sh"
@@ -84,6 +83,9 @@ source "$ITEM_DIR/volume.sh"
 # source "$ITEM_DIR/svim.sh"
 
 source "$ITEM_DIR/memory.sh"
+# Right items lay out from the right edge in insertion order, so sourcing
+# media before rex places it just right of the agent capsule.
+source "$ITEM_DIR/media.sh"
 source "$ITEM_DIR/rex.sh"
 
 sketchybar --hotload on
