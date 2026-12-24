@@ -247,8 +247,8 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `prefix + ]` | Paste the clipboard into the focused pane |
 | `prefix + 1..9` | Go to tab |
 | `prefix + l` | Toggle to the other of the two most recently used sessions |
-| `prefix + a` | Jump to the highest-priority other task, cycling ties |
-| `prefix + shift+a` | Cycle backwards through actionable tasks |
+| `prefix + a` | Cycle forward through all Agent panes, including idle panes |
+| `prefix + shift+a` | Cycle backwards through the same panes |
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
 | `prefix + d` | Jump to the newest unopened completion outside the current pane |
 | `prefix + f` | Pick an existing Rex session with fzf and preview |
@@ -262,7 +262,7 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `M-Up` / `M-Down` | Focus pane up / down |
 | `alt+j` / `alt+k` | Next / previous tab |
 
-**Agent navigation** requires Rex Remote Control and the macOS SketchyBar listener. Priority runs from permission requests to other blocked tasks, errors, unopened completions and running tasks. A jump skips the current pane. Use `prefix+l` to return after switching sessions.
+**Agent navigation** requires Rex Remote Control and the macOS SketchyBar listener. Priority runs from permission requests to other blocked tasks, errors, unopened completions, running tasks and idle panes. Both directions wrap around. Consecutive jumps keep the initial order even when a completion is marked read. Changing the set of panes or moving focus elsewhere refreshes the order. Use `prefix+l` to return after switching sessions.
 
 The task picker reuses a floating layer per window. Reopen it to refresh the list. Its preview shows the available public update, time in the current state, and Git branch and change count when the terminal reports a local repository. Enter focuses the selected pane. Esc leaves the queue unchanged.
 

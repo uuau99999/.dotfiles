@@ -31,9 +31,37 @@ class Tasks(unittest.TestCase):
         self.state("auth", "blocked", kind="permission")
         self.state("rest", "idle")
         self.assertEqual(self.ui.tasks(), ["auth", "question", "error", "done", "busy", "rest"])
-        self.assertEqual(self.ui.target("next", "busy"), "auth")
+        self.assertEqual(self.ui.target("next", "busy"), "rest")
         self.assertEqual(self.ui.target("next", "auth"), "question")
-        self.assertEqual(self.ui.target("previous", "auth"), "busy")
+        self.assertEqual(self.ui.target("previous", "auth"), "rest")
+
+    def test_working_and_idle_loop(self):
+        self.state("codex", "working")
+        self.state("claude", "idle")
+        self.assertEqual(self.ui.target("next", "codex"), "claude")
+        self.assertEqual(self.ui.target("next", "claude"), "codex")
+        self.state("codex", "idle")
+        self.assertEqual(self.ui.target("next", "codex"), "claude")
+
+    @patch.object(rex, "focus_block")
+    def test_cycle_survives_acknowledgement_and_membership_changes(self, focus):
+        self.state("auth", "blocked", kind="permission")
+        self.finish("done")
+        self.state("busy", "working")
+        self.state("rest", "idle")
+        current = "shell"
+        for mode, order in [("next", ["auth", "done", "busy", "rest", "auth"]),
+                            ("previous", ["rest", "busy", "done", "auth"])]:
+            for expected in order:
+                focus.reset_mock()
+                self.ui.mouse(["tasks", mode, current])
+                focus.assert_called_once_with(expected, activate=False)
+                current = expected
+        self.assertFalse(self.ui.unread)
+        self.ui.remove("done")
+        self.assertEqual(self.ui.target("next", current), "busy")
+        self.state("error", "error")
+        self.assertEqual(self.ui.target("next", current), "error")
 
     def test_equal_priority_wrap_and_single(self):
         self.state("a", "working")
@@ -58,8 +86,9 @@ class Tasks(unittest.TestCase):
         self.assertIn("d", self.ui.unread)
         focus.side_effect = None
         self.ui.mouse(["tasks", "pick", ["d", "picker"]])
-        focus.assert_called_with("d")
+        focus.assert_called_with("d", activate=False)
         self.ui.mouse(["mouse.clicked", "c", None])
+        focus.assert_called_with("c", activate=True)
         self.assertEqual(list(self.ui.unread), ["a", "b"])
         self.assertEqual(len(self.ui.recent), 3)
 
@@ -145,27 +174,42 @@ class Tasks(unittest.TestCase):
         self.ui.session_ids["picker"] = "source"
         self.finish("a")
         self.ui.mouse(["tasks", "pick", ["a", "picker"]])
-        focus.assert_called_once_with("a")
+        focus.assert_called_once_with("a", activate=False)
         remember.assert_called_once_with("source", "destination")
         self.ui.remove("a")
         self.ui.mouse(["tasks", "pick", ["a", "picker"]])
         focus.assert_called_once()
 
+    def session_view(self, focused="other", connected=True, bid="b"):
+        app = {"client_id": "mac", "info": {"kind": "app", "platform": "macos"}}
+        window = {"window_id": "w", "focused_block_id": focused,
+                  "layers": [{"blocks": [{"block_id": bid}]}]}
+        return json.dumps({"session_id": "s", "windows": [window], "clients": [app] if connected else []})
+
+    @patch.object(subprocess, "run")
+    @patch.object(rex, "rex")
+    def test_jump_to_selected_pane_only_inspects_and_selects(self, cli, run):
+        cli.side_effect = [self.session_view(focused="b"), ""]
+        self.assertEqual(rex.focus_block("b", activate=False), "s")
+        run.assert_not_called()
+        self.assertEqual(cli.call_count, 2)
+        self.assertEqual(cli.call_args_list[0].args, ("session", "inspect", "b", "--json"))
+        self.assertEqual(cli.call_args.args[3], "session.select")
+
     @patch.object(subprocess, "run")
     @patch.object(rex, "rex")
     def test_select_window_before_focus(self, cli, run):
-        cli.side_effect = ['{"session_id":"s"}', '{"block":{"window_id":"w"}}',
-                           '{"clients":[{"client_id":"mac","session_ids":["s"],'
-                           '"info":{"kind":"app","platform":"macos"}}]}', "", ""]
+        cli.side_effect = [self.session_view(), "", ""]
         self.assertEqual(rex.focus_block("b"), "s")
+        run.assert_called_once_with(["/usr/bin/open", "-a", "Rex"], check=True, timeout=3)
         self.assertEqual(cli.call_args_list[-2].args,
                          ("-C", "mac", "do", "session.select", "session_id=s", "window_id=w", "--json"))
         self.assertEqual(cli.call_args.args, ("block", "focus", "-s", "s", "b"))
 
     @patch.object(subprocess, "run")
-    @patch.object(rex, "rex", side_effect=['{"session_id":"s"}', '{"block":{"window_id":"w"}}',
-                                         '{"clients":[]}'])
+    @patch.object(rex, "rex")
     def test_missing_client_keeps_unread(self, cli, run):
+        cli.return_value = self.session_view(connected=False, bid="a")
         self.finish("a")
         with self.assertRaises(ValueError):
             self.ui.mouse(["tasks", "unread", "other"])

@@ -108,21 +108,25 @@ def focused_block():
         return None
 
 
-def focus_block(bid):
-    # Resolve placement at click time because tabs can move across sessions.
-    sid = json.loads(rex("session", "inspect", bid, "--json"))["session_id"]
-    block = json.loads(rex("block", "inspect", bid, "-s", sid, "--json"))["block"]
-    wid = block["window_id"]
-    subprocess.run(["/usr/bin/open", "-a", "Rex"], check=True, timeout=3)
-    clients = json.loads(rex("client", "ls", "--json"))["clients"]
-    app = next((c for c in clients if sid in c.get("session_ids", [])
-                and c.get("info", {}).get("kind") == "app"
+def focus_block(bid, *, activate=True):
+    # One live view resolves moved tabs, the selected pane and attached clients.
+    view = json.loads(rex("session", "inspect", bid, "--json"))
+    sid = view["session_id"]
+    window = next((w for w in view["windows"] for layer in w["layers"]
+                   for block in layer.get("blocks", []) if block["block_id"] == bid), None)
+    if not window:
+        raise ValueError("Rex block no longer present")
+    app = next((c for c in view["clients"] if c.get("info", {}).get("kind") == "app"
                 and c["info"].get("platform") == "macos"), None)
     if not app:
         raise ValueError("No connected Rex app client")
+    if activate:
+        subprocess.run(["/usr/bin/open", "-a", "Rex"], check=True, timeout=3)
+    wid = window["window_id"]
     rex("-C", app["client_id"], "do", "session.select",
         "session_id=" + sid, "window_id=" + wid, "--json")
-    rex("block", "focus", "-s", sid, bid)
+    if window.get("focused_block_id") != bid:
+        rex("block", "focus", "-s", sid, bid)
     return sid
 
 
@@ -421,6 +425,8 @@ class Island:
         self.waiting = set()
         self.dashboard = False
         self.expanded = False
+        self.cycle_order = []
+        self.cycle_focus = None
         self.unread = {}
         self.recent = []
         self.finished_at = {}
@@ -673,14 +679,12 @@ class Island:
     def target(self, mode, current):
         if mode == "unread":
             return next((b for b in reversed(self.unread) if b != current), None)
-        choices = [b for b in self.tasks() if self.priority(b) < 5]
+        # Keep consecutive jumps stable even when focus clears an unread flag.
+        if current != self.cycle_focus or set(self.cycle_order) != self.agents.keys():
+            self.cycle_order = self.tasks()
+        choices = self.cycle_order
         if not choices:
             return None
-        if mode == "next":
-            best = next((b for b in choices if b != current), None)
-            if best is None:
-                return None
-            choices = [b for b in choices if self.priority(b) == self.priority(best)]
         step = -1 if mode == "previous" else 1
         if current in choices:
             if len(choices) == 1:
@@ -704,7 +708,9 @@ class Island:
     def mouse(self, msg):
         sender, name, delta = msg
         source = None
-        if sender == "tasks":
+        from_rex = sender == "tasks"
+        cycling = from_rex and name in ("next", "previous")
+        if from_rex:
             if name == "pick":
                 bid, current = delta
             else:
@@ -741,7 +747,8 @@ class Island:
             self.offset = self.close_at = 0
             self.expanded = False
             if name in self.agents:
-                target = focus_block(name)
+                target = focus_block(name, activate=not from_rex)
+                self.cycle_focus = name if cycling else None
                 self.unread.pop(name, None)
                 remember_switch(source, target)
         elif sender == "forced":
