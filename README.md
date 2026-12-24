@@ -247,8 +247,8 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `prefix + ]` | Paste the clipboard into the focused pane |
 | `prefix + 1..9` | Go to tab |
 | `prefix + l` | Toggle to the other of the two most recently used sessions |
-| `prefix + a` | Cycle forward through all Agent panes, including idle panes |
-| `prefix + shift+a` | Cycle backwards through the same panes |
+| `prefix + a` | Open the searchable agent overview with status and latest message |
+| `prefix + shift+a` | Cycle backwards through all agent panes, including idle panes |
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
 | `prefix + d` | Jump to the newest unopened completion outside the current pane |
 | `prefix + f` | Pick an existing Rex session with fzf and preview |
@@ -262,9 +262,11 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `M-Up` / `M-Down` | Focus pane up / down |
 | `alt+j` / `alt+k` | Next / previous tab |
 
-**Agent navigation** requires Rex Remote Control and the macOS SketchyBar listener. Priority runs from permission requests to other blocked tasks, errors, unopened completions, running tasks and idle panes. Both directions wrap around. Consecutive jumps keep the initial order even when a completion is marked read. Changing the set of panes or moving focus elsewhere refreshes the order. Use `prefix+l` to return after switching sessions.
+**Agent navigation** requires Rex Remote Control and the macOS SketchyBar listener. Priority runs from permission requests to other blocked tasks, errors, unopened completions, running tasks and idle panes. Reverse cycling wraps around and keeps its order until membership or external focus changes. Use `prefix+l` to return after switching sessions.
 
-The task picker reuses a floating layer per window. Reopen it to refresh the list. Its preview shows the available public update, time in the current state, and Git branch and change count when the terminal reports a local repository. Enter focuses the selected pane. Esc leaves the queue unchanged.
+**Agent overview** (`prefix+a`) shows each task on two lines with its status, app, session, title, time in state and latest available public assistant excerpt. Type to filter by task or message. Ctrl-R refreshes the snapshot and keeps the query. Enter jumps to the selected pane. Esc closes without changing focus or marking tasks read. The overview hides idle and completed tasks after 30 minutes, including unopened completions. Running, blocked and failed tasks remain visible. Use `prefix+j` for all panes or `prefix+d` for unopened completions regardless of age. Excerpts stay in memory and can be unavailable after a listener restart.
+
+The full task picker (`prefix+j`) reuses a floating layer per window. Reopen it to refresh the list. Its preview shows the available public update, time in the current state, and Git branch and change count when the terminal reports a local repository. Enter focuses the selected pane. Esc leaves the queue unchanged.
 
 Only transitions from active to done or idle during this listener session count as unopened. Successful jumps or clicks through the Rex dashboard clear the flag. Manual tab switches do not. Starting another turn, changing owners, closing the pane or restarting the listener clears it too. The queue can exceed the three recent dashboard rows.
 

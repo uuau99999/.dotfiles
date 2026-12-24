@@ -48,6 +48,7 @@ ACTIVE_WIDTH = 420  # Points, including logo and horizontal padding.
 LABEL_WIDTH = ACTIVE_WIDTH - 54  # Logo, padding and widest spinner ink bounds.
 CELL_WIDTH = 7.8  # OpenMono Nerd at 13pt
 DONE_SECONDS = 3
+OVERVIEW_IDLE_MINUTES = 30
 ACTIVE = ("working", "blocked")
 
 
@@ -406,6 +407,7 @@ class Island:
         self.title_worker = None
         self.activities = {}
         self.last_messages = {}
+        self.public_updates = {}
         self.records = {}
         self.fallback = {}
         self.agents = {}
@@ -472,6 +474,10 @@ class Island:
         elif block in self.fallback:
             r = self.fallback[block].copy()
         old = self.agents.get(block, {})
+        # Keep the last public excerpt across completion, never across turns.
+        if (not r or old.get("app") != r["app"] or old.get("owner") != r.get("owner")
+                or (r["state"] in ACTIVE and old.get("state") not in ACTIVE)):
+            self.public_updates.pop(block, None)
         if not r or r["state"] not in ACTIVE or old.get("app") != r["app"] or old.get("owner") != r.get("owner"):
             self.activities.pop(block, None)
             self.last_messages.pop(block, None)
@@ -627,6 +633,7 @@ class Island:
                 if event == "UserPromptSubmit" or fallback["state"] != "working":
                     self.activities.pop(bid, None)
                     self.last_messages.pop(bid, None)
+                    self.public_updates.pop(bid, None)
                     fallback.pop("since", None)
                     fallback.pop("reply", None)
                     fallback.update(state="working", session=session)
@@ -642,12 +649,18 @@ class Island:
                 fallback["reply"] = clean(msg["activity"])
                 self.refresh(bid)
         agent = self.agents.get(bid)
-        if not agent or agent["app"] != msg["app"] or agent["state"] not in ACTIVE:
+        if not agent or agent["app"] != msg["app"]:
             return
         previous = self.activities.get(bid)
         if msg["event"] == "Stop":
-            if previous and previous["session"] == msg["session"]:
-                self.activities.pop(bid)
+            update = self.public_updates.get(bid)
+            if update and update[0] != msg["session"]:
+                return
+            if clean(msg.get("activity")):
+                self.public_updates[bid] = (msg["session"], clean(msg["activity"]))
+            self.activities.pop(bid, None)
+            return
+        if agent["state"] not in ACTIVE:
             return
         if msg["event"] == "PostToolUse" and previous and (
                 previous["session"] != msg["session"] or previous["call"] != msg["call"]):
@@ -655,6 +668,7 @@ class Island:
         # Keep the last public update between tool calls until Rex ends this task.
         if clean(msg.get("activity")):
             self.last_messages[bid] = clean(msg["activity"])
+            self.public_updates[bid] = (msg["session"], self.last_messages[bid])
             self.activities[bid] = msg
 
     def activity_text(self, bid, record):
@@ -702,8 +716,10 @@ class Island:
             if r["state"] == "working":
                 status = "运行中"
             seconds = max(0, int(now - r["since"]))
+            update = self.public_updates.get(bid)
+            reply = update[1] if update else self.activity_text(bid, r)
             yield [bid, status, r["app"], session, title, f"{seconds // 60:02}:{seconds % 60:02}",
-                   self.activity_text(bid, r)[:800]]
+                   reply[:800]]
 
     def mouse(self, msg):
         sender, name, delta = msg
@@ -1052,11 +1068,69 @@ def preview(bid):
         pass
 
 
+def overview_items(rows, width):
+    # Keep the task socket compatible with the full picker. Durations are mm:ss
+    # (minutes can exceed 59). A retained done record also ages into idle.
+    visible = []
+    for row in rows:
+        bid, status, app, session, title, duration, reply = map(printable, row)
+        minutes, seconds = map(int, duration.split(":"))
+        resting = status in ("空闲", "完成", "未查看")
+        if resting and minutes >= OVERVIEW_IDLE_MINUTES:
+            continue
+        if status == "未查看":
+            status = "完成·未读"
+        color = {"运行中": 75, "空闲": 245, "完成": 78, "完成·未读": 78, "出错": 203}.get(status, 221)
+        age = f"{minutes // 60}h{minutes % 60:02}m" if minutes >= 60 else duration
+        heading = f"{status}  {app}  ·  {session or '—'}  ·  {title}"
+        heading = shorten(heading, width - len(age) - 2)
+        line = f"\033[38;5;{color}m{heading}\033[0m  {age}"
+        snippet = shorten(reply or "暂无公开消息", width - 2)
+        item = f"{bid}\t{line}\n  {snippet}"
+        # Preserve the listener's priority order, showing newest idle panes first.
+        visible.append((minutes * 60 + seconds if status == "空闲" else -1, item))
+    return [item for _, item in sorted(visible, key=lambda pair: pair[0])]
+
+
+def overview():
+    import shutil
+    query = ""
+    while True:
+        rows = task_rows()
+        width = max(32, shutil.get_terminal_size().columns - 7)
+        items = overview_items(rows, width)
+        summary = f"Agent 概览  {len(items)}/{len(rows)}" if items else "暂无近期任务"
+        header = (f"{summary}  ·  隐藏空闲 ≥ {OVERVIEW_IDLE_MINUTES} 分钟"
+                  "\nCtrl-R 刷新    Enter 跳转    Esc 关闭    prefix+j 全部任务")
+        result = subprocess.run([
+            "fzf", "--read0", "--ansi", "--layout=reverse", "--no-sort", "--highlight-line",
+            "--delimiter=\t", "--with-nth=2..", "--accept-nth=1", "--gap=1",
+            "--header", header, "--prompt=搜索任务或消息 › ", "--query", query,
+            "--print-query", "--expect=ctrl-r", "--no-multi",
+        ], input="\0".join(items), text=True, stdout=subprocess.PIPE)
+        if result.returncode == 130:
+            return None
+        if result.returncode not in (0, 1):
+            result.check_returncode()
+        output = result.stdout.splitlines()
+        if len(output) >= 2 and output[1] == "ctrl-r":
+            query = output[0]
+            continue
+        if len(output) == 3 and any(row[0] == output[2] for row in rows):
+            return output[2]
+        return None
+
+
 def task_command(mode, arg):
     if mode == "preview":
         preview(arg)
         return
-    if mode == "pick":
+    if mode == "overview":
+        bid = overview()
+        if not bid:
+            return
+        mode, arg = "pick", [bid, os.getenv("REX_BLOCK", "")]
+    elif mode == "pick":
         rows = task_rows()
         if not rows:
             print("暂无 Agent 任务", file=sys.stderr)

@@ -12,15 +12,20 @@
 
 rex_mode=0
 sessions_only=0
-tasks_only=0
+task_mode=""
 persistent=0
 source_session_arg=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --rex-overview)
+      rex_mode=1
+      task_mode=overview
+      shift
+      ;;
     --rex-tasks)
       rex_mode=1
-      tasks_only=1
+      task_mode=pick
       shift
       ;;
     --rex-sessions)
@@ -283,8 +288,8 @@ if [[ "$rex_mode" -eq 1 ]]; then
   fi
 
   run_rex_picker_once() {
-    if [[ "$tasks_only" -eq 1 ]]; then
-      python3 "$HOME/.config/sketchybar/plugins/rex_agents.py" tasks pick ||
+    if [[ -n "$task_mode" ]]; then
+      python3 "$HOME/.config/sketchybar/plugins/rex_agents.py" tasks "$task_mode" ||
         pause_and_fail "AI task picker unavailable. Check the SketchyBar listener."
       return 0
     fi

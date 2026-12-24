@@ -490,7 +490,13 @@ local function bind_agent_jump(key, mode)
   rex.bind("ctrl+q>" .. key, name)
 end
 
-bind_agent_jump("a", "next")
+rex.action{
+  name = "open_agent_overview",
+  title = "Agent: Show Recent Activity",
+  category = "Agent",
+  run = function(ctx) open_shell_picker(ctx, "agent-overview", "--rex-overview") end,
+}
+rex.bind("ctrl+q>a", "open_agent_overview")
 bind_agent_jump("shift+a", "previous")
 bind_agent_jump("d", "unread")
 rex.bind("ctrl+q>j", "open_agent_picker")

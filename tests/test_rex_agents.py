@@ -214,3 +214,62 @@ class Tasks(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ui.mouse(["tasks", "unread", "other"])
         self.assertIn("a", self.ui.unread)
+
+    def test_overview_age_filter_only_affects_resting_rows(self):
+        for bid, status in (("a", "working"), ("b", "blocked"), ("c", "error"),
+                            ("d", "idle"), ("e", "done"), ("f", "idle")):
+            self.state(bid, status)
+        self.finish("g")
+        with patch.object(rex, "time", return_value=3600):
+            for r in self.ui.agents.values():
+                r["since"] = 1800
+            self.ui.agents["f"]["since"] = 1801
+            rows = list(self.ui.task_rows())
+        items = rex.overview_items(rows, 90)
+        self.assertEqual({item.split("\t")[0] for item in items}, set("abcf"))
+        self.assertEqual(len(rows), 7)
+        self.assertEqual(self.ui.target("unread", "a"), "g")
+
+    def test_overview_keeps_only_current_public_reply(self):
+        self.state("a", "working")
+        packet = dict(block="a", app="Codex", session="chat", event="PreToolUse",
+                      activity="正在处理消息", call="1")
+        self.ui.activity(packet)
+        self.state("a", "blocked")
+        self.assertEqual(next(self.ui.task_rows())[-1], "正在处理消息")
+        self.state("a", "done")
+        self.ui.activity(dict(packet, event="Stop", activity="处理完成"))
+        self.ui.activity(dict(packet, event="Stop", session="other", activity="另一条消息"))
+        self.assertEqual(next(self.ui.task_rows())[-1], "处理完成")
+        self.state("a", "working")
+        self.assertEqual(next(self.ui.task_rows())[-1], "")
+        self.ui.activity(packet)
+        self.ui.remove("a")
+        self.assertNotIn("a", self.ui.public_updates)
+
+    def test_overview_multiline_and_control_characters(self):
+        item, = rex.overview_items([["block:1", "空闲", "Codex", "repo", "修复\n任务",
+                                     "03:20", "回复\x00\t\x1b[31m"]], 85)
+        self.assertTrue(item.startswith("block:1\t"))
+        self.assertEqual(item.count("\n"), 1)
+        self.assertEqual(item.count("\t"), 1)
+        self.assertNotIn("\x00", item)
+        self.assertNotIn("\x1b[31m", item)
+        self.assertIn("回复", item)
+
+    @patch.object(rex, "task_rows")
+    @patch.object(subprocess, "run")
+    def test_overview_refresh_and_selection(self, run, rows):
+        rows.side_effect = [[], [["b", "运行中", "Codex", "repo", "title", "45:00", "progress"]]]
+        run.side_effect = [subprocess.CompletedProcess([], 1, "prog\nctrl-r\n"),
+                           subprocess.CompletedProcess([], 0, "prog\n\nb\n")]
+        self.assertEqual(rex.overview(), "b")
+        self.assertIn("prog", run.call_args.args[0])
+        self.assertIn("progress", run.call_args.kwargs["input"])
+
+    @patch.object(rex, "task_rows", return_value=[])
+    @patch.object(rex.socket, "socket")
+    @patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 130))
+    def test_overview_escape_never_focuses(self, run, sock, rows):
+        rex.task_command("overview", "")
+        sock.assert_not_called()

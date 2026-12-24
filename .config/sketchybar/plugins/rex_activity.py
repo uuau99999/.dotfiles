@@ -197,7 +197,12 @@ def report(app):
                call=data.get("tool_use_id") or data.get("toolUseId", ""))
     if app == "Cursor":
         msg["cursor_pid"] = cursor_pid()
-    if event == "CursorTool":
+    if event == "Stop":
+        # A final public reply may arrive after Rex has already reported done.
+        preview = excerpt(data.get("last_assistant_message"))
+        if preview:
+            msg["activity"] = preview
+    elif event == "CursorTool":
         # Keep the lifecycle event even when the transcript is missing or unreadable.
         try:
             preview = transcript(app, data.get("conversation_id") or session, data)
