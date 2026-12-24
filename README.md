@@ -121,6 +121,7 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 ├── .codex/                      # Codex hook scripts (hooks.json stays local)
 ├── .hammerspoon/                # App hotkeys + input method switching
 ├── docs/                        # Plans / migration notes
+├── tests/                       # Rex agent regression tests
 ├── AGENTS.md                    # Guidance for AI coding agents
 └── README.md
 ```
@@ -246,6 +247,10 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `prefix + ]` | Paste the clipboard into the focused pane |
 | `prefix + 1..9` | Go to tab |
 | `prefix + l` | Toggle to the other of the two most recently used sessions |
+| `prefix + a` | Jump to the highest-priority other task, cycling ties |
+| `prefix + shift+a` | Cycle backwards through actionable tasks |
+| `prefix + j` | Search all agent tasks with fzf, including idle panes |
+| `prefix + d` | Jump to the newest unopened completion outside the current pane |
 | `prefix + f` | Pick an existing Rex session with fzf and preview |
 | `prefix + p` | Open the Git sessionizer floating layer (`tmux-sessionizer --rex`); needs Remote Control |
 | `prefix + g` | Toggle the session's gitu floating pane |
@@ -256,6 +261,14 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `alt+h` / `alt+l` | Focus pane left / right |
 | `M-Up` / `M-Down` | Focus pane up / down |
 | `alt+j` / `alt+k` | Next / previous tab |
+
+**Agent navigation** requires Rex Remote Control and the macOS SketchyBar listener. Priority runs from permission requests to other blocked tasks, errors, unopened completions and running tasks. A jump skips the current pane. Use `prefix+l` to return after switching sessions.
+
+The task picker reuses a floating layer per window. Reopen it to refresh the list. Its preview shows the available public update, time in the current state, and Git branch and change count when the terminal reports a local repository. Enter focuses the selected pane. Esc leaves the queue unchanged.
+
+Only transitions from active to done or idle during this listener session count as unopened. Successful jumps or clicks through the Rex dashboard clear the flag. Manual tab switches do not. Starting another turn, changing owners, closing the pane or restarting the listener clears it too. The queue can exceed the three recent dashboard rows.
+
+After deploying, reload Rex with `prefix+r` and restart the listener as described under [Rex agent activity](#rex-agent-activity). Run `python3 -B -m unittest discover -s tests` for offline regression tests.
 
 ### Shell aliases (selected)
 

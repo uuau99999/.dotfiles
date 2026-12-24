@@ -1,4 +1,5 @@
 """Bridge Rex status events to SketchyBar without reading terminal contents."""
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import json
 import os
@@ -16,6 +17,7 @@ from time import monotonic, time
 
 ROOT = Path.home() / "Library/Caches/sketchybar-rex"
 SOCK = str(ROOT / "events.sock")
+TASKS = str(ROOT / "tasks.sock")
 REX = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 BAR = "/opt/homebrew/bin/sketchybar"
 APPS = {"codex": "Codex", "claude": "Claude", "claude-code": "Claude",
@@ -116,10 +118,27 @@ def focus_block(bid):
     app = next((c for c in clients if sid in c.get("session_ids", [])
                 and c.get("info", {}).get("kind") == "app"
                 and c["info"].get("platform") == "macos"), None)
-    if app:
-        rex("-C", app["client_id"], "do", "session.select",
-            "session_id=" + sid, "window_id=" + wid, "--json")
+    if not app:
+        raise ValueError("No connected Rex app client")
+    rex("-C", app["client_id"], "do", "session.select",
+        "session_id=" + sid, "window_id=" + wid, "--json")
     rex("block", "focus", "-s", sid, bid)
+    return sid
+
+
+def remember_switch(source, target):
+    if not source or source == target:
+        return
+    import tempfile
+    pair = Path.home() / ".config/rex/picker-pair"
+    try:
+        history = pair.read_text().splitlines() if pair.exists() else []
+        with tempfile.NamedTemporaryFile(mode="w", dir=pair.parent, delete=False) as out:
+            for sid in dict.fromkeys([target, source, *history]):
+                print(sid, file=out)
+        os.replace(out.name, pair)
+    except OSError:
+        pass
 
 
 def clean(value):
@@ -263,6 +282,107 @@ def describe(r, now):
     return status
 
 
+def read_pane(item):
+    sid, session, block = item
+    bid = block["block_id"]
+    data = dict(sid=sid, session=session, label=block.get("label"))
+
+    def call(name):
+        return json.loads(rex("block", "call", name, "-s", bid, "-b", bid))
+
+    try:
+        rows = call("program_status")["records"]
+        data["records"] = {r.get("id", ""): r for r in rows}
+        if not agent(rows):
+            data["process"] = call("process")
+            if not process_agent(data["process"]):
+                return bid, data
+        data["title"] = call("title").get("title")
+    except subprocess.CalledProcessError:
+        pass  # The terminal can exit during enumeration.
+    return bid, data
+
+
+def scan_panes(targets=None):
+    # Workers produce snapshots only. The listener owns all mutable state.
+    def blocks(session):
+        sid = session["session_id"]
+        label = clean(session.get("label")) or sid[-8:]
+        return [(sid, label, b) for b in json.loads(
+            rex("block", "ls", "-s", sid, "--json"))["blocks"]]
+
+    def inspect(bid):
+        info = json.loads(rex("block", "inspect", bid, "-s", bid, "--json"))
+        sid = info["session_id"]
+        session = json.loads(rex("session", "inspect", sid, "--json"))
+        return sid, clean(session.get("label")) or sid[-8:], info["block"]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        if targets is None:
+            groups = pool.map(blocks, json.loads(rex("ls", "--json"))["sessions"])
+            items = [item for group in groups for item in group]
+        else:
+            items = list(pool.map(inspect, targets))
+        return dict(pool.map(read_pane, (item for item in items if "terminal" in item[2]["flavor"])))
+
+
+class Reconciler:
+    def __init__(self):
+        self.future = None
+        self.deadline = 0
+        self.pending = set()
+        self.changed = set()
+        self.renamed = set()
+        self.early = {}
+
+    def touch(self, bid):
+        if self.future and bid:
+            self.changed.add(bid)
+
+    def hook(self, ui, packet):
+        bid = packet["block"]
+        if bid not in ui.agents:
+            # A submit can beat the initial process lookup.
+            self.pending.add(bid)
+            queue = self.early.setdefault(bid, [])
+            queue.append(packet)
+            del queue[:-16]
+        else:
+            if bid in ui.fallback:
+                self.touch(bid)
+            self.replay(ui, bid)
+            ui.activity(packet)
+
+    def replay(self, ui, bid):
+        for packet in self.early.pop(bid, []):
+            ui.activity(packet)
+
+    def tick(self, ui, pool):
+        now = monotonic()
+        if self.future:
+            if not self.future.done():
+                return
+            try:
+                snapshot = self.future.result()
+                ui.merge(snapshot, self.full, self.changed, self.renamed)
+                for bid in snapshot.keys() - self.changed:
+                    self.replay(ui, bid)
+                self.pending.update(b for b in self.changed if b in ui.records and b not in ui.panes)
+                if self.full:
+                    self.early = {b: q for b, q in self.early.items() if b in self.pending}
+            except (subprocess.SubprocessError, OSError, ValueError, KeyError):
+                self.deadline = min(self.deadline, now + 5)
+            self.future = None
+        if now >= self.deadline or self.pending:
+            self.full = now >= self.deadline
+            if self.full:
+                self.deadline = now + 60
+            self.changed.clear()
+            self.renamed.clear()
+            self.future = pool.submit(scan_panes, None if self.full else self.pending.copy())
+            self.pending.clear()
+
+
 class Island:
     def __init__(self, cache=None):
         self.cache = cache
@@ -301,6 +421,7 @@ class Island:
         self.waiting = set()
         self.dashboard = False
         self.expanded = False
+        self.unread = {}
         self.recent = []
         self.finished_at = {}
         self.connected = False
@@ -355,6 +476,7 @@ class Island:
         if (not r or r["state"] not in ("done", "idle") or old.get("app") != r["app"]
                 or old.get("owner") != r.get("owner")):
             self.recent = [entry for entry in self.recent if entry[0] != block]
+            self.unread.pop(block, None)
             self.finished_at.pop(block, None)
             if not self.finished_at:
                 self.completion_until = 0
@@ -382,6 +504,7 @@ class Island:
             elapsed = max(0, int(time() - old["started"]))
             tick = monotonic()
             self.finished_at = {bid: t for bid, t in self.finished_at.items() if tick - t < DONE_SECONDS}
+            self.unread[block] = tick
             self.finished_at[block] = tick
             self.recent.insert(0, (block, old["app"], title, f"{elapsed // 60:02}:{elapsed % 60:02}"))
             del self.recent[3:]
@@ -418,46 +541,37 @@ class Island:
                 pass  # Optional on Stow installs.
             break
 
-    def scan(self):
-        panes, session_ids = {}, {}
-        for session in json.loads(rex("ls", "--json"))["sessions"]:
-            blocks = json.loads(rex("block", "ls", "-s", session["session_id"], "--json"))
-            for b in blocks["blocks"]:
-                if "terminal" not in b["flavor"]:
-                    continue
-                bid = b["block_id"]
-                session_ids[bid] = session["session_id"]
-                panes[bid] = clean(session.get("label")) or session["session_id"][-8:]
-                try:
-                    rows = json.loads(rex("block", "call", "program_status", "-s", bid, "-b", bid))
-                except subprocess.CalledProcessError:
-                    continue
-                self.records[bid] = {r.get("id", ""): r for r in rows["records"]}
-                if not agent(rows["records"]):
-                    try:
-                        self.process(bid, json.loads(rex("block", "call", "process", "-s", bid, "-b", bid)))
-                    except subprocess.CalledProcessError:
-                        pass
-                self.refresh(bid)
-                record = self.fallback.get(bid, {})
-                if (record.get("app") == "Cursor" and record["state"] == "working"
-                        and cursor_turn_ended(record["session"], self.agents[bid]["since"])):
-                    self.activity(dict(block=bid, app="Cursor", session=record["session"], event="Stop"))
-                if bid in self.agents:
-                    self.update_label(bid, b.get("label"))
-                    try:
-                        title = json.loads(rex("block", "call", "title", "-s", bid, "-b", bid))
-                        self.titles[bid] = title.get("title")
-                        self.queue_cursor_title(bid)
-                    except subprocess.CalledProcessError:
-                        pass
-        for bid in self.records.keys() - panes.keys():
-            del self.records[bid]
-            self.fallback.pop(bid, None)
+    def remove(self, bid):
+        for mapping in (self.panes, self.session_ids, self.records, self.fallback, self.pending_titles):
+            mapping.pop(bid, None)
+        self.refresh(bid)
+
+    def merge(self, snapshot, full, changed, renamed=()):
+        if full:
+            for bid in (self.records.keys() | self.panes.keys()) - snapshot.keys() - changed:
+                self.remove(bid)
+        for bid, data in snapshot.items():
+            if bid in changed:
+                continue
+            self.panes[bid] = data["session"]
+            self.session_ids[bid] = data["sid"]
+            if "records" not in data:
+                continue
+            self.records[bid] = data["records"]
+            if "process" in data:
+                self.process(bid, data["process"])
             self.refresh(bid)
-        self.session_ids = session_ids
-        self.panes = panes
-        self.connected = True
+            record = self.fallback.get(bid, {})
+            if (record.get("app") == "Cursor" and record["state"] == "working"
+                    and cursor_turn_ended(record["session"], self.agents[bid]["since"])):
+                self.activity(dict(block=bid, app="Cursor", session=record["session"], event="Stop"))
+            if bid in self.agents and bid not in renamed:
+                self.update_label(bid, data["label"])
+                if "title" in data:
+                    self.titles[bid] = data["title"]
+                    self.queue_cursor_title(bid)
+        if full:
+            self.connected = True
 
     def event(self, message):
         event = message.get("payload", {}).get("event", {})
@@ -542,8 +656,64 @@ class Island:
             return record.get("reply", "")
         return self.last_messages.get(bid, "")
 
+    def priority(self, bid):
+        r = self.agents[bid]
+        if r["state"] == "blocked":
+            return 0 if r.get("kind") == "permission" else 1
+        if r["state"] == "error":
+            return 2
+        if bid in self.unread:
+            return 3
+        return 4 if r["state"] == "working" else 5
+
+    def tasks(self):
+        return sorted(self.agents, key=lambda b: (
+            self.priority(b), -self.unread[b] if b in self.unread else self.agents[b]["since"], b))
+
+    def target(self, mode, current):
+        if mode == "unread":
+            return next((b for b in reversed(self.unread) if b != current), None)
+        choices = [b for b in self.tasks() if self.priority(b) < 5]
+        if not choices:
+            return None
+        if mode == "next":
+            best = next((b for b in choices if b != current), None)
+            if best is None:
+                return None
+            choices = [b for b in choices if self.priority(b) == self.priority(best)]
+        step = -1 if mode == "previous" else 1
+        if current in choices:
+            if len(choices) == 1:
+                return None
+            return choices[(choices.index(current) + step) % len(choices)]
+        return choices[0 if step == 1 else -1]
+
+    def task_rows(self):
+        now = time()
+        for bid in self.tasks():
+            r = self.agents[bid]
+            session = self.panes.get(bid, "")
+            title = conversation(self.labels.get(bid) or self.titles.get(bid), session, r)
+            status = "未查看" if bid in self.unread else describe(display_record(r, now), now)
+            if r["state"] == "working":
+                status = "运行中"
+            seconds = max(0, int(now - r["since"]))
+            yield [bid, status, r["app"], session, title, f"{seconds // 60:02}:{seconds % 60:02}",
+                   self.activity_text(bid, r)[:800]]
+
     def mouse(self, msg):
         sender, name, delta = msg
+        source = None
+        if sender == "tasks":
+            if name == "pick":
+                bid, current = delta
+            else:
+                current = delta
+                bid = self.target(name, current)
+            if not bid or bid not in self.agents:
+                return
+            source = self.session_ids.get(current)
+            sender, name = "mouse.clicked", bid
         if sender == "rex.title" and name in self.agents:
             block = json.loads(rex("block", "inspect", name, "-s", name, "--json"))["block"]
             self.update_label(name, block.get("label"))
@@ -571,7 +741,9 @@ class Island:
             self.offset = self.close_at = 0
             self.expanded = False
             if name in self.agents:
-                focus_block(name)
+                target = focus_block(name)
+                self.unread.pop(name, None)
+                remember_switch(source, target)
         elif sender == "forced":
             self.last.clear()
             self.hover = None
@@ -713,7 +885,7 @@ class Island:
             fields["rex.overview"] = ("drawing=on", "icon.color=0xffcad3f5",
                                       f"icon=Agents  {len(ids)}   ·   {len(sessions)} 个会话", "label=" + summary)
             fields["rex.history"] = (("drawing=on", "icon.color=" + COLORS["done"],
-                                      f"icon=最近完成   {len(recent)}", "label=耗时")
+                                      f"icon=最近完成   {len(recent)}  ·  未查看 {len(self.unread)}", "label=耗时")
                                      if recent else ("drawing=off",))
         stats = ("" if self.dashboard else "Agents    ") + (
             f"●  运行 {counts['working']}     等待 {counts['blocked']}     空闲 {len(idle)}     出错 {counts['error']}")
@@ -839,7 +1011,68 @@ class Island:
             self.phase = phase
 
 
-def serve():
+def task_rows():
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(2)
+        client.connect(TASKS)
+        with client.makefile("r", encoding="utf-8") as stream:
+            return json.load(stream)
+
+
+def printable(value):
+    return "".join(c if c.isprintable() else " " for c in value)
+
+
+def preview(bid):
+    from urllib.parse import unquote, urlsplit
+    row = next((r for r in task_rows() if r[0] == bid), None)
+    if not row:
+        print("任务已结束")
+        return
+    _, status, app, session, title, duration, reply = map(printable, row)
+    print(f"{app}  ·  {session}\n{title}\n{status}  ·  {duration}\n\n{reply}", flush=True)
+    try:
+        path = json.loads(rex("block", "call", "pwd", "-s", bid, "-b", bid)).get("pwd") or ""
+        if path.startswith("file://"):
+            path = unquote(urlsplit(path).path)
+        if not os.path.isabs(path):
+            return
+        lines = subprocess.check_output(
+            ["git", "--no-optional-locks", "-C", path, "status", "--porcelain=v1", "--branch",
+             "--untracked-files=normal"], stderr=subprocess.DEVNULL, timeout=1).decode(errors="replace").splitlines()
+        print(f"\n{printable(lines[0][3:])}  ·  {len(lines)-1} 项变更")
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        pass
+
+
+def task_command(mode, arg):
+    if mode == "preview":
+        preview(arg)
+        return
+    if mode == "pick":
+        rows = task_rows()
+        if not rows:
+            print("暂无 Agent 任务", file=sys.stderr)
+            return
+        lines = ["\t".join(map(printable, row[:6])) for row in rows]
+        result = subprocess.run([
+            "fzf", "--layout=reverse", "--delimiter=\t", "--with-nth=2..", "--prompt=AI 任务 > ",
+            "--header=状态    Agent    项目    任务    状态时长", "--preview-window=right:42%:wrap",
+            "--preview", shlex.join([sys.executable, __file__, "tasks", "preview"]) + " {1}",
+        ], input="\n".join(lines), text=True, stdout=subprocess.PIPE)
+        if result.returncode in (1, 130):
+            return
+        result.check_returncode()
+        arg = result.stdout.split("\t", 1)[0]
+        if not any(row[0] == arg for row in rows):
+            return
+        arg = [arg, os.getenv("REX_BLOCK", "")]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+        client.settimeout(1)
+        client.sendto(json.dumps(["tasks", mode, arg]).encode(), SOCK)
+
+
+def serve(pool):
     lock = (ROOT / "lock").open("w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -848,11 +1081,18 @@ def serve():
     Path(SOCK).unlink(missing_ok=True)
     control = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     control.bind(SOCK)
+    Path(TASKS).unlink(missing_ok=True)
+    tasks = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    tasks.bind(TASKS)
+    os.chmod(TASKS, 0o600)
+    tasks.listen(4)
     sel = selectors.DefaultSelector()
+    sel.register(tasks, selectors.EVENT_READ)
     sel.register(control, selectors.EVENT_READ)
     ui = Island(ROOT / "cursor-running.json")
     stream = None
-    retry = scan_at = check_at = 0
+    scans = Reconciler()
+    retry = check_at = 0
     bar_ready = False
     try:
         while True:
@@ -883,25 +1123,30 @@ def serve():
                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
                 sel.register(stream.stdout, selectors.EVENT_READ)
                 buf = b""
-                scan_at = 0
-            if stream and now >= scan_at:
-                try:
-                    ui.scan()
-                    scan_at = now + 60
-                except (subprocess.SubprocessError, ValueError):
-                    scan_at = now + 5
+                scans = Reconciler()
+            if stream:
+                scans.tick(ui, pool)
             for key, _ in sel.select(0.25):
+                if key.fileobj is tasks:
+                    try:
+                        with tasks.accept()[0] as client:
+                            client.settimeout(0.03)
+                            client.sendall(json.dumps(list(ui.task_rows()), ensure_ascii=False).encode())
+                    except OSError:
+                        pass
+                    continue
                 if key.fileobj is control:
                     try:
                         packet = json.loads(control.recv(4096))
                         if isinstance(packet, dict):
-                            ui.activity(packet)
-                            ui.checkpoint()
+                            scans.hook(ui, packet)
                         else:
+                            if packet[0] == "rex.title" and scans.future:
+                                scans.renamed.add(packet[1])
                             ui.mouse(packet)
-                    except (subprocess.SubprocessError, ValueError, KeyError) as exc:
+                    except (subprocess.SubprocessError, OSError, ValueError, TypeError, IndexError, KeyError) as exc:
                         print(f"Rex selection failed: {exc}", file=sys.stderr, flush=True)
-                        scan_at = 0
+                        scans.deadline = 0
                     continue
                 chunk = os.read(stream.stdout.fileno(), 65536)
                 if not chunk:
@@ -921,12 +1166,32 @@ def serve():
                     if msg.get("type") not in ("session_event", "session_created", "session_removed"):
                         continue
                     event = msg.get("payload", {}).get("event", {})
-                    if event.get("type") == "block_event":
+                    kind = event.get("type")
+                    payload = event.get("payload") or {}
+                    bid = payload.get("block_id")
+                    if not bid and isinstance(payload.get("block"), dict):
+                        bid = payload["block"].get("block_id")
+                    if kind == "block_event":
+                        if payload.get("name") in ("program_status_changed", "program_status_removed",
+                                                   "process_changed"):
+                            scans.touch(bid)
+                        if scans.future and payload.get("name") == "title_changed" and bid in ui.agents:
+                            scans.renamed.add(bid)
                         if ui.event(msg):
-                            scan_at = min(scan_at, monotonic() + 0.5)
-                    elif msg.get("type") in ("session_created", "session_removed") or event.get("type") in (
+                            scans.pending.add(bid)
+                        if bid in ui.agents and bid in scans.early:
+                            scans.replay(ui, bid)
+                    elif bid and kind in ("block_created", "block_removed"):
+                        scans.touch(bid)
+                        if kind == "block_created":
+                            scans.pending.add(bid)
+                        else:
+                            scans.pending.discard(bid)
+                            scans.early.pop(bid, None)
+                            ui.remove(bid)
+                    elif msg.get("type") in ("session_created", "session_removed") or kind in (
                             "block_created", "block_removed", "window_removed", "session_renamed"):
-                        scan_at = min(scan_at, monotonic() + 0.5)
+                        scans.deadline = min(scans.deadline, monotonic() + 0.5)
             ui.checkpoint()
             ui.sync_cursor_titles()
             if bar_ready:
@@ -940,14 +1205,23 @@ def serve():
         if stream:
             stream.terminate()
             stream.wait(timeout=2)
+        tasks.close()
+        Path(TASKS).unlink(missing_ok=True)
         control.close()
         Path(SOCK).unlink(missing_ok=True)
 
 
 def main():
+    if sys.argv[1:2] == ["tasks"]:
+        try:
+            task_command(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            sys.exit("无法读取 AI 任务，请检查 Rex 和 SketchyBar 监听器。")
+        return
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     if sys.argv[1:] == ["listen"]:
-        serve()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            serve(pool)
         return
     sender = os.getenv("SENDER", "forced")
     msg = [sender, os.getenv("NAME"), os.getenv("SCROLL_DELTA")]

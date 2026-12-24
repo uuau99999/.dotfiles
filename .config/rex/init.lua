@@ -459,6 +459,41 @@ rex.action{
   run = function(ctx) open_shell_picker(ctx, "sessionizer", "--rex") end,
 }
 
+rex.action{
+  name = "open_agent_picker",
+  title = "Agent: Pick Task (fzf)",
+  category = "Agent",
+  run = function(ctx) open_shell_picker(ctx, "agent-picker", "--rex-tasks") end,
+}
+
+local function bind_agent_jump(key, mode)
+  local name = "agent_" .. mode
+  rex.action{
+    name = name,
+    title = "Agent: " .. mode,
+    category = "Agent",
+    run = function()
+      local view = rex.session.view{}
+      local current = ""
+      for _, window in ipairs(view.windows or {}) do
+        if window.window_id == view.active_window_id then
+          current = window.focused_block_id or ""
+          break
+        end
+      end
+      -- Only enqueue the jump here. Calling Rex back during rex.exec can deadlock.
+      local r = rex.exec({ "/usr/bin/python3", home .. "/.config/sketchybar/plugins/rex_agents.py",
+        "tasks", mode, current }, { timeout = 3 })
+      if not r or not r.ok then error("Check the SketchyBar Rex listener", 0) end
+    end,
+  }
+  rex.bind("ctrl+q>" .. key, name)
+end
+
+bind_agent_jump("a", "next")
+bind_agent_jump("shift+a", "previous")
+bind_agent_jump("d", "unread")
+rex.bind("ctrl+q>j", "open_agent_picker")
 rex.bind("ctrl+q>f", "open_session_picker")
 rex.bind("ctrl+q>p", "open_sessionizer")
 rex.bind("ctrl+q>g", "toggle_gitu")
