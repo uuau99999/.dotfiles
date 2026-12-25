@@ -42,6 +42,7 @@ cd ~/.dotfiles && stow .
 │   │                          # herdr, sesh, hammerspoon, spaceman,
 │   │                          # sketchybar, fonts, uv/pipx-packages, ...
 │   ├── programs/              # custom package wrappers (sketchybar font, OpenMono Nerd, …)
+│   ├── assets/app-icons/      # Local SketchyBar base, SVG overrides, compiler and generated TTF
 │   └── assets/fonts/          # private fonts (Ioskeley Mono); OpenMono Nerd is fetched, not vendored
 ├── .config/                   # Source of truth for app configs
 │   ├── nvim/                  # LazyVim
@@ -101,7 +102,7 @@ cd ~/.dotfiles && stow .
 | sesh | `nix/apps/sesh.nix` → `.config/sesh/` |
 | Hammerspoon | `nix/apps/hammerspoon.nix` → `.hammerspoon/` |
 | Spaceman | Homebrew cask `anomaly-spaceman` in `darwin.nix`; `nix/apps/spaceman.nix` seeds writable `~/Library/Application Support/Spaceman/config.toml` from `.config/spaceman/config.toml` |
-| SketchyBar | `nix/apps/sketchybar.nix` → `.config/sketchybar/` |
+| SketchyBar | `nix/apps/sketchybar.nix` → `.config/sketchybar/` and `~/Library/Fonts/DotfilesIcons.ttf` from the prebuilt local asset via `nix/programs/sketchybar.nix` |
 | Terminals (ghostty/kitty/wezterm) | `home.nix` `home.file` |
 | OpenMono Nerd (terminal font) | `nix/programs/openmono-nerd.nix` → `home.packages`; macOS copy to `~/Library/Fonts` in `nix/apps/fonts.nix` |
 | Python CLIs | `uv-packages.nix` / `pipx-packages.nix` |

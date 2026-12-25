@@ -23,7 +23,7 @@ get_active_player() {
   echo "$bundle" | sed 's/\.app\.[a-z0-9]*$//'
 }
 
-# Maps bundle ID to "name|icon" — icon uses sketchybar-app-font format
+# Maps bundle ID to "name|icon" — icon uses Dotfiles Icons format
 get_player_icon() {
   case "$1" in
     com.spotify.client)       echo ":spotify:" ;;

@@ -25,7 +25,8 @@ APPS = {"codex": "Codex", "claude": "Claude", "claude-code": "Claude",
         "cursor": "Cursor", "cursor-agent": "Cursor", "grok-build": "Grok",
         "copilot": "Copilot", "pi": "Pi"}
 LOGOS = {"Codex": ":codex:", "Claude": ":claude:", "Gemini": ":gemini:",
-         "Cursor": ":cursor:", "Copilot": ":copilot:"}
+         "Cursor": ":cursor:", "Copilot": ":copilot:",
+         "Grok": ":grok:", "OpenCode": ":opencode:", "Pi": ":pi:"}
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 ORDER = ["blocked", "error", "working", "done", "idle"]
 # Keep bright logo accents on the dark popup and idle bracket.
@@ -835,7 +836,7 @@ class Island:
         recent = [entry for entry in self.recent if entry[0] in idle
                   and agents[entry[0]]["app"] == entry[1]]
         fields = {}
-        color, icon, label = COLORS["idle"], ":terminal:", "Rex" if self.connected else "离线"
+        color, icon, label = COLORS["idle"], ":rex:", "Rex" if self.connected else "离线"
         phase = "empty" if self.connected else "offline"
         completing = bool(recent) and current is None and tick < self.completion_until
         groups = idle_groups(agents) if ids and current is None and not completing else []
@@ -866,8 +867,8 @@ class Island:
                 continue
             app, count = groups[index]
             logo = LOGOS.get(app)
-            face = "sketchybar-app-font:Regular:15.0" if logo else "SF Pro:Bold:11.0"
-            glyph = logo or {"OpenCode": "OC"}.get(app, app)
+            face = "Dotfiles Icons:Regular:15.0" if logo else "SF Pro:Bold:11.0"
+            glyph = logo or app
             width = 9 + (17 if logo else 8 * len(glyph)) + 4 + 8 * len(str(count))
             width += 12 if index == 0 else 3
             fields[name] = ("drawing=on", f"width={width}", "icon.font=" + face,
@@ -884,7 +885,7 @@ class Island:
             state = r["state"]
             phase = state
             color = accent(r)
-            icon = LOGOS.get(r["app"], ":terminal:")
+            icon = LOGOS.get(r["app"], ":rex:")
             # Keep the logo stationary. Every frame and digit shares one
             # advance width in the OpenMono Nerd label.
             marker = SYMBOL[state]
@@ -971,7 +972,7 @@ class Island:
                 status = "运行中  " + status
             header = f"{prefix}{shorten(session, 24)}   ·   {status}"
             logo = LOGOS.get(r["app"])
-            face = "sketchybar-app-font:Regular:16.0" if logo else "SF Pro:Bold:12.0"
+            face = "Dotfiles Icons:Regular:16.0" if logo else "SF Pro:Bold:12.0"
             common = ("drawing=on", click_script(bid), "background.drawing=on",
                       "background.color=0xff363b52" if focused else "background.color=0x001e1e2e")
             if self.dashboard and bid in idle:
@@ -1003,7 +1004,7 @@ class Island:
             click_script(recent[0][0] if completing else current), "padding_left=" + ("0" if groups or completing else "6"),
             "padding_right=" + ("0" if elapsed else "10"),
             "icon.drawing=" + ("on" if current or completing else "off"),
-            "icon.font=" + ("SF Pro:Bold:14.0" if completing else "sketchybar-app-font:Regular:16.0"),
+            "icon.font=" + ("SF Pro:Bold:14.0" if completing else "Dotfiles Icons:Regular:16.0"),
             "label.padding_left=" + ("6" if groups else "2" if current or completing else "11"),
             "width=" + width, "align=left", "label.font=" + font,
             "icon=" + icon, "label=" + label, "background.color=" + color,

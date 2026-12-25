@@ -3,6 +3,39 @@
 ### START-OF-ICON-MAP
 function __icon_map() {
   case "$1" in
+  "Rex")
+    icon_result=":rex:"
+    ;;
+  "Grok Bot")
+    icon_result=":grok_bot:"
+    ;;
+  "Grok" | "Grok Build")
+    icon_result=":grok:"
+    ;;
+  "OpenCode" | "opencode")
+    icon_result=":opencode:"
+    ;;
+  "Pi")
+    icon_result=":pi:"
+    ;;
+  "Codex")
+    icon_result=":codex:"
+    ;;
+  "ChatGPT Atlas")
+    icon_result=":chatgpt_atlas:"
+    ;;
+  "Cursor")
+    icon_result=":cursor:"
+    ;;
+  "Claude")
+    icon_result=":claude:"
+    ;;
+  "Gemini")
+    icon_result=":gemini:"
+    ;;
+  "GitHub Copilot" | "Copilot")
+    icon_result=":copilot:"
+    ;;
   "Live")
     icon_result=":ableton:"
     ;;
@@ -396,7 +429,7 @@ function __icon_map() {
   "1Password")
     icon_result=":one_password:"
     ;;
-  "ChatGPT" | "Codex")
+  "ChatGPT")
     icon_result=":openai:"
     ;;
   "OpenVPN Connect")
@@ -421,7 +454,7 @@ function __icon_map() {
     icon_result=":parsec:"
     ;;
   "Preview" | "预览" | "Skim" | "zathura" | "Aperçu")
-    icon_result=":pdf:"
+    icon_result=":preview:"
     ;;
   "PDF Expert")
     icon_result=":pdf_expert:"
@@ -531,7 +564,7 @@ function __icon_map() {
   "Telegram")
     icon_result=":telegram:"
     ;;
-  "Rex" | "Terminal" | "终端")
+  "Terminal" | "终端")
     icon_result=":terminal:"
     ;;
   "Typora")

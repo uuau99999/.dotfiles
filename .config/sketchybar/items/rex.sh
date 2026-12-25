@@ -11,7 +11,7 @@ setup_rex() {
     --subscribe rex.duration mouse.entered mouse.exited mouse.scrolled
     --add item rex.agents right --set rex.agents
     script="$script" updates=on update_freq=30
-    icon=":terminal:" label="Rex" icon.font="sketchybar-app-font:Regular:16.0"
+    icon=":rex:" label="Rex" icon.font="Dotfiles Icons:Regular:16.0"
     icon.padding_left=11 icon.padding_right=5 label.padding_left=2 label.padding_right=12
     label.shadow.drawing=off label.font="OpenMono Nerd:Bold:13.0"
     background.height=25 background.corner_radius=12 background.border_width=0

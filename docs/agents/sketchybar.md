@@ -9,6 +9,14 @@ Applies to `.config/sketchybar/`, `nix/apps/sketchybar.nix` and the Rex listener
 - Right items lay out from the right edge in insertion order; source media between memory and Rex so the cover and song sit just right of the agent capsule (add `media.cover` before `media.name` to keep title-then-cover order).
 - Use `media.name` padding_left=8 and `media.cover` padding_right=13 so the widget keeps clear gaps from the capsule and memory; keep `mem` at a fixed width of 72 so its percentage updates do not shift the media and Rex items.
 
+## App icons
+
+- All app ligature fields use `Dotfiles Icons:Regular`. Keep labels and numeric counts in their existing text fonts. Grok Bot uses `:grok_bot:`, while Grok Build uses `:grok:`.
+- `nix/assets/app-icons/base.ttf` is [sketchybar-app-font v2.0.58](https://github.com/kvndrsslr/sketchybar-app-font/releases/tag/v2.0.58) with its upstream CC0 text in `LICENSE.base`. The base may log two extra post table bytes during decoding. Keep it immutable. The local Rex and Grok Bot silhouettes follow the installed app icons.
+- Add or replace `svg/<token>.svg` using lowercase ASCII letters, digits, underscores or hyphens, starting with a letter. Use plain path elements with only a d attribute, opposite contour winding for holes and no inherited styling or transforms. Check the result at 16 pt.
+- Build and verify as described in the README. The builder fits each viewBox to 1000 units, preserves existing ligatures and advances, and tests concatenated glyphs with HarfBuzz. It checks plugin tokens and compares the rebuilt bytes in `--check` mode.
+- Check workspace aliases with `bash .config/sketchybar/plugins/icon_map.sh 'Grok Bot'`. After loading, query the workspace label and Rex icon fonts. A new font family allows rollback by reloading an older config.
+
 ## Workspace indicators
 
 - `plugins/spaceman.py` polls `spaceman ctl debug` once per second and on events, supplements live windows with bound slots and floating entries from Spaceman’s `workspace-state.json` (0.3.11 omits parked tiles from debug), selects the main display by ID, and caches state in `~/Library/Caches/sketchybar-spaceman`.

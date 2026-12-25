@@ -148,7 +148,26 @@ Spaceman uses explicit bindings only (`defaults = false`). Named workspaces `A`â
 
 ### SketchyBar workspaces
 
-SketchyBar runs on the main display. The song and cover appear on the right, just right of the Rex agent capsule and left of the memory percentage. Each numbered item shows one icon per tiled or floating window. The current workspace stays highlighted even when empty. Click a number to switch. The label `0` selects workspace 10. Rex uses the terminal glyph and Codex uses the OpenAI glyph.
+SketchyBar runs on the main display. The song and cover appear on the right, just right of the Rex agent capsule and left of the memory percentage. Each numbered item shows one icon per tiled or floating window. The current workspace stays highlighted even when empty. Click a number to switch. The label `0` selects workspace 10. Rex, Grok Bot, Grok Build and Codex have distinct icons. SketchyBar uses the repository's **Dotfiles Icons** font. Darwin installs the checked-in TTF without fetching a font or running a compiler.
+
+#### Update an app icon
+
+1. Add a monochrome SVG to `nix/assets/app-icons/svg/`, for example `my_app.svg`. Use a viewBox and closed, filled paths with transforms and strokes converted to outlines. An existing token filename replaces that icon.
+2. Map the macOS app bundle name without `.app` to `:my_app:` in `.config/sketchybar/plugins/icon_map.sh`. For Rex agents also update `LOGOS` in `plugins/rex_agents.py`.
+3. Run these from the repository root. The first run may download the pinned Python dependencies. Subsequent runs can use `uv run --offline`.
+
+```bash
+uv run nix/assets/app-icons/build.py
+uv run nix/assets/app-icons/build.py --check
+bash .config/sketchybar/plugins/icon_map.sh 'My App'
+```
+
+Keep the SVG, mapping and generated TTF together in Git. Rebuild macOS and run `sketchybar --reload "$HOME/.config/sketchybar/sketchybarrc"` for persistent deployment. Restart the Rex listener as described below after changing its code. For a temporary local preview before rebuilding, run the following. The original font can coexist with the new family.
+
+```bash
+install -m 644 nix/assets/app-icons/DotfilesIcons.ttf "$HOME/Library/Fonts/DotfilesIcons.ttf"
+sketchybar --reload "$PWD/.config/sketchybar/sketchybarrc"
+```
 
 Hover over the song to center the controls below its title, or enter from the cover to align them to the titleâ€™s right edge. The controls stay in place while moving to a button and close when the pointer leaves. The button shows the next action. Homebrew supplies `media-control` for playback state and `nowplaying-cli` for metadata. After five minutes without active playback the song and cover hide, and they return when playback resumes.
 

@@ -9,7 +9,7 @@ setup_spaceman() {
       padding_left=4 padding_right=4
       icon.font="$FONT:Bold:13.0" icon.padding_left=11 icon.padding_right=7
       icon.color="$WHITE" icon.highlight_color=0xff000000
-      label.font="sketchybar-app-font:Regular:16.0" label.y_offset=-1
+      label.font="Dotfiles Icons:Regular:16.0" label.y_offset=-1
       label.padding_left=0 label.padding_right=11
       label.color="$GREY" label.highlight_color=0xff000000 label.shadow.drawing=off
       background.color=0xffffffff background.height=25 background.corner_radius=12

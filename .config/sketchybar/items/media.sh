@@ -29,7 +29,7 @@ sketchybar --add event spotify_change $SPOTIFY_EVENT \
   update_freq=3 \
   icon.drawing=off \
   icon=":spotify:" \
-  icon.font="sketchybar-app-font:Regular:16.0" \
+  icon.font="Dotfiles Icons:Regular:16.0" \
   icon.color="$MEDIA_ACCENT" \
   ignore_association=on \
   --subscribe media.name mouse.entered mouse.exited \

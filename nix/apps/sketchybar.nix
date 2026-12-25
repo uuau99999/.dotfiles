@@ -16,10 +16,10 @@ in
     run ${pkgs.python3}/bin/python3 "$HOME/.local/bin/rex-activity" --install
   '';
 
-  # Copy sketchybar-app-font to ~/Library/Fonts so macOS can discover it
+  # Copy DotfilesIcons to ~/Library/Fonts so macOS can discover it
   home.activation.installSketchybarFont = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
     fontsDir="$HOME/Library/Fonts"
     mkdir -p "$fontsDir"
-    $DRY_RUN_CMD cp -f "${sketchybarFont}/Library/Fonts/sketchybar-app-font.ttf" "$fontsDir/sketchybar-app-font.ttf"
+    $DRY_RUN_CMD cp -f "${sketchybarFont}/Library/Fonts/DotfilesIcons.ttf" "$fontsDir/DotfilesIcons.ttf"
   '';
 }

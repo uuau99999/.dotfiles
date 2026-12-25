@@ -13,7 +13,7 @@ sketchybar --add event spotify_change $SPOTIFY_EVENT \
   updates=on \
   icon.drawing=off \
   icon=":spotify:" \
-  icon.font="sketchybar-app-font:Regular:16.0" \
+  icon.font="Dotfiles Icons:Regular:16.0" \
   icon.color="$SPOTIFY_GREEN" \
   ignore_association=on \
   --subscribe spotify.name mouse.entered mouse.exited.global \
