@@ -104,7 +104,7 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 │   ├── nvim/                    # LazyVim config
 │   ├── tmux/                    # tmux.conf + helper scripts
 │   ├── herdr/                   # herdr config + workspace helpers
-│   ├── rex/                     # Rex config, title helper and agent rule
+│   ├── rex/                     # Rex config, worktree and title helpers, agent rule
 │   ├── sesh/                    # sesh session picker
 │   ├── sketchybar/              # Status bar items/plugins/helper
 │   ├── spaceman/                # Spaceman config.toml template
@@ -252,6 +252,7 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
 | `prefix + d` | Jump to the newest unopened completion outside the current pane |
 | `prefix + f` | Pick an existing Rex session with fzf and preview |
+| `prefix + w` | Pick a branch in the current project and open its worktree in a Rex session |
 | `prefix + p` | Open the Git sessionizer floating layer (`tmux-sessionizer --rex`); needs Remote Control |
 | `prefix + g` | Toggle the session's gitu floating pane |
 | `prefix + n` | Toggle the session's Neovim floating pane |
@@ -261,6 +262,12 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `alt+h` / `alt+l` | Focus pane left / right |
 | `M-Up` / `M-Down` | Focus pane up / down |
 | `alt+j` / `alt+k` | Next / previous tab |
+
+**Branch worktrees.** Press `Ctrl+q`, then `w`, or run **Git: Open Branch Worktree** from the Rex palette. Search local and remote-tracking branches, then press Enter. Esc cancels. The picker uses local Git metadata. Fetch first if you need new remote branches.
+
+For example, picking `feature/login` from anywhere in `app` opens a shell in `app/.worktrees/feature~login` and switches to `app-feature/login`. New worktrees are direct children of the primary checkout’s `.worktrees` directory. Each slash becomes `~` in the directory name only. Git forbids `~` in branch names. A remote-only branch creates a local tracking branch. A conflicting upstream stops the operation. Already checked out branches use their existing directory, including the main checkout. Repeating a selection reuses the matching session created by this action while it remains open under the same label.
+
+New checkout paths are ignored locally via Git's `info/exclude` when needed. The helper leaves tracked ignore files alone. It never forces a checkout or overwrites an occupied destination. Session IDs are cached by checkout path in `~/.cache/rex-worktrees/`.
 
 **Agent navigation** requires Rex Remote Control and the macOS SketchyBar listener. Priority runs from permission requests to other blocked tasks, errors, unopened completions, running tasks and idle panes. Reverse cycling wraps around and keeps its order until membership or external focus changes. Use `prefix+l` to return after switching sessions.
 

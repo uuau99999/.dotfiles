@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""List branch choices and prepare one checkout for the Rex worktree action."""
+import hashlib
+from pathlib import Path
+import subprocess
+import sys
+
+
+def git(cwd, *args):
+    result = subprocess.run(["git", "-C", str(cwd), *args], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "Git command failed")
+    return result.stdout.rstrip("\n")
+
+
+def branches(cwd):
+    git(cwd, "rev-parse", "--show-toplevel")
+    records = git(cwd, "worktree", "list", "--porcelain", "-z").split("\0\0")
+    paths = {}
+    for record in records:
+        fields = dict(item.partition(" ")[::2] for item in record.split("\0") if item)
+        if "branch" in fields:
+            paths[fields["branch"]] = Path(fields["worktree"])
+    root = Path(records[0].split("\0", 1)[0][len("worktree "):])
+    if not root.is_dir() or "\n" in str(root) or "\t" in str(root):
+        raise ValueError("Missing or unsupported primary worktree path")
+    refs = {}
+    output = git(cwd, "for-each-ref", "--format=%(refname)%09%(symref)%09%(upstream)",
+                 "refs/heads", "refs/remotes")
+    for line in output.splitlines():
+        ref, symbolic, upstream = line.split("\t")
+        if not symbolic and (ref.startswith("refs/heads/") or ref.count("/") >= 3):
+            refs[ref] = upstream
+    if not refs:
+        raise ValueError("No local or remote-tracking branches found")
+    return root, paths, refs
+
+
+def exclude_checkout(root, target):
+    # Only exclude this generated directory, never change a tracked .gitignore.
+    relative = target.relative_to(root).as_posix()
+    if subprocess.run(["git", "-C", root, "check-ignore", "-q", "--", relative + "/"]).returncode == 0:
+        return
+    common = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    exclude = common / "info/exclude"
+    if exclude.is_symlink() or exclude.parent.is_symlink():
+        raise ValueError("Cannot safely update Git info/exclude")
+    exclude.parent.mkdir(exist_ok=True)
+    pattern = "/" + relative + "/"
+    if not exclude.exists() or pattern.encode() not in exclude.read_bytes().splitlines():
+        with exclude.open("ab") as stream:
+            stream.write(("\n" + pattern + "\n").encode())
+
+
+def checkout(cwd, root, paths, refs, ref):
+    if ref not in refs:
+        raise ValueError("Branch no longer exists. Reopen the picker.")
+    remote = ref.startswith("refs/remotes/")
+    name = ref.split("/", 3)[3] if remote else ref[len("refs/heads/"):]
+    local = "refs/heads/" + name
+    if remote and local in refs and refs[local] != ref:
+        raise ValueError(f"Local {name} already exists with a different upstream. Select the local branch.")
+    if local in paths:
+        target = paths[local]
+        if "\n" in str(target) or "\t" in str(target):
+            raise ValueError("Unsupported checkout path")
+    else:
+        git(cwd, "check-ref-format", "--branch", name)
+        # Git forbids "~" in refs, so this separator cannot collide with a literal.
+        target = root / ".worktrees" / name.replace("/", "~")
+        for part in target.relative_to(root).parts:
+            if part in (".", "..") or part.casefold() == ".git":
+                raise ValueError("Invalid worktree path")
+        if target.resolve() != target or target.is_symlink() or target.exists():
+            raise ValueError(f"Worktree path occupied or redirected: {target}")
+        for parent in target.parents:
+            if parent == root:
+                break
+            if (parent / ".git").exists():
+                raise ValueError(f"Nested checkout at {parent}")
+        args = ["worktree", "add"]
+        if local in refs:
+            args += [str(target), name]
+        else:
+            args += ["--track", "-b", name, str(target), ref]
+        git(cwd, *args)
+        exclude_checkout(root, target)
+    if (not target.is_dir() or git(target, "rev-parse", "--show-toplevel") != str(target)
+            or git(target, "symbolic-ref", "HEAD") != local
+            or git(target, "rev-parse", "--path-format=absolute", "--git-common-dir") !=
+            git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")):
+        raise ValueError(f"Missing or mismatched checkout for {name}")
+    return target, f"{root.name}-{name}"
+
+
+def main(cwd, ref=None):
+    root, paths, refs = branches(cwd)
+    if not ref:
+        for key in refs:
+            local = key.startswith("refs/heads/")
+            title = key.split("/", 2)[2]
+            detail = f"Checked out at {paths[key]}" if key in paths else ("Local" if local else "Remote")
+            print(key, title, " ".join(detail.split()), sep="\t")
+        return
+    target, label = checkout(cwd, root, paths, refs, ref)
+    cache = Path.home() / ".cache/rex-worktrees"
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key = hashlib.sha256(str(target).encode()).hexdigest()
+    print(target, label, cache / key, sep="\t")
+
+
+if __name__ == "__main__":
+    try:
+        main(*sys.argv[1:])
+    except (ValueError, OSError, RuntimeError) as exc:
+        sys.exit(str(exc))

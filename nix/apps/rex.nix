@@ -13,6 +13,11 @@
     executable = true;
   };
 
+  home.file.".local/bin/rex-worktree" = {
+    source = ../../.config/rex/rex-worktree;
+    executable = true;
+  };
+
   home.activation.rexTitleRules = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
     run ${pkgs.python3}/bin/python3 "$HOME/.local/bin/rex-title" --install-rules
   '';
