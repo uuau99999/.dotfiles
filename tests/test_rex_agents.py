@@ -23,6 +23,36 @@ class Tasks(unittest.TestCase):
         self.state(bid, "working")
         self.state(bid, "done")
 
+    def test_claude_background_server_does_not_extend_turn(self):
+        main = dict(app="claude-code", owner={"pid": 42}, state="working")
+        job = dict(main, title="Vite", updated_at="2026-12-25T14:39:51+08:00")
+
+        def report(key, record):
+            payload = dict(name="program_status_changed", block_id="b",
+                           payload=dict(id=key, record=record))
+            self.ui.event(dict(payload=dict(event=dict(payload=payload))))
+
+        report("", main)
+        report("server", job)
+        report("", dict(main, state="done"))
+        self.assertEqual(self.ui.agents["b"]["state"], "done")
+        self.assertIn("b", self.ui.unread)
+        report("server", job)
+        self.assertEqual(len(self.ui.recent), 1)
+        report("", main)
+        self.assertNotIn("b", self.ui.unread)
+        self.assertEqual(self.ui.agents["b"]["state"], "working")
+
+    def test_claude_background_scope_on_scan(self):
+        main = dict(app="claude-code", owner={"pid": 42}, state="idle")
+        job = dict(main, id="server", state="working")
+        self.assertEqual(rex.agent([job, main])["state"], "idle")
+        self.assertEqual(rex.agent([job])["state"], "working")
+        for other in (dict(job, owner={"pid": 43}), dict(job, owner=None),
+                      dict(job, app="codex"), dict(job, state="blocked"),
+                      dict(job, state="error")):
+            self.assertEqual(rex.agent([main, other])["state"], other["state"])
+
     def test_priority_and_current(self):
         self.state("busy", "working")
         self.finish("done")

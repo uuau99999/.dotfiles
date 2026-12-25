@@ -218,6 +218,15 @@ def agent(records):
         if app:
             state = r.get("state")
             choices.append(dict(r, app=app, state=state if state in ORDER else "idle"))
+    # Claude keeps named background jobs (e.g. dev servers) alive across turns.
+    finished = {r["owner"]["pid"] for r in choices
+                if r["app"] == "Claude" and not r.get("id")
+                and r.get("state") in ("done", "idle")
+                and isinstance(r.get("owner"), dict) and r["owner"].get("pid")}
+    if finished:
+        choices = [r for r in choices if not (
+            r["app"] == "Claude" and r.get("id") and r["state"] == "working"
+            and isinstance(r.get("owner"), dict) and r["owner"].get("pid") in finished)]
     if choices:
         return min(choices, key=lambda r: (ORDER.index(r["state"]), stamp(r)))
 
@@ -601,7 +610,8 @@ class Island:
         if name == "process_changed":
             self.process(bid, data)
         elif name == "program_status_changed":
-            records[data.get("id", "")] = data["record"]
+            key = data.get("id") or data["record"].get("id") or ""
+            records[key] = dict(data["record"], id=key) if key else data["record"]
         elif name == "program_status_removed":
             for key in data["ids"]:
                 records.pop(key, None)

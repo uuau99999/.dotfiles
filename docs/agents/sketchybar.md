@@ -34,6 +34,7 @@ Applies to `.config/sketchybar/`, `nix/apps/sketchybar.nix` and the Rex listener
 - `items/rex.sh` adds the Rex capsule beside the media widget and memory usage.
 - `plugins/rex_agents.py` reads the bundled Rex CLI with `--autostart=false`, subscribes to `events --all --json` and reconciles `program_status` every minute.
 - Prefer explicit pane labels.
+- When the unnamed Claude status is done or idle, ignore named working records from the same PID in both events and scans. Keep blocked and error records eligible and preserve jobs with unknown or different owners.
 - Read terminal titles via `block call title` and `title_changed`, with the status title as fallback.
 - Use the rotating block ID for the capsule title and click target, falling back to the session name and reserving space for the status before truncating.
 - Keep the title alongside the latest public assistant excerpt until Rex ends the task.
