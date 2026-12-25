@@ -1,0 +1,19 @@
+# tmux and session discovery
+
+- Prefix: **`C-q`**
+- Theme: Tokyo Night (TPM) + Catppuccin status modules (Catppuccin tree is Nix-vendored under `~/.config/tmux/plugins/`)
+- Plugins via TPM: tpm, tokyo-night-tmux, tmux-floax, tmux-cpu, tmux-nerd-font-window-name
+- Session picker: `prefix + f` → `tv sesh` popup; `prefix + l` → last sesh
+- Helper scripts: `tmux-sessionizer`, `tmux-fzf`, `tmux-clear`, `tmux-cht.sh`, `tmux-tldr`, `tmux-lastsession`, `tmux-preview`
+
+- Shell aliases: `p` / `f` / `x` wrap sessionizer / fzf / clear
+
+## Shared sessionizer
+
+- `tmux-sessionizer` is dual-mode: default is tmux (zsh alias `p`, `tmux-fzf` fallback).
+  `--rex` or a Rex terminal (`REX_BLOCK`) uses Rex sessions instead: repo basename as the label, plain shell on create, then `rex -C <client> do session.select`.
+  Remote Control must be on.
+  Repository discovery walks the `~/.tmux-repo` roots at depth 0-2 with bash globs, pruning nested repos, without forking `test` per directory.
+  `--session-id` from Lua skips the `rex whoami` lookup.
+
+Read the [Rex picker rules](../rex/AGENTS.md) for Rex mode. Check syntax with `bash -n .config/tmux/tmux-sessionizer` from the repository root. Verify tmux reload with `prefix+r`.

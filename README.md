@@ -120,9 +120,9 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 │   └── skills/
 ├── .codex/                      # Codex hook scripts (hooks.json stays local)
 ├── .hammerspoon/                # App hotkeys + input method switching
-├── docs/                        # Plans / migration notes
+├── docs/                        # Plans, migration notes and shared guides in agents/
 ├── tests/                       # Rex agent regression tests
-├── AGENTS.md                    # Guidance for AI coding agents
+├── AGENTS.md                    # Global repository rules and module guide index
 └── README.md
 ```
 
@@ -369,10 +369,12 @@ LazyVim-based setup under `.config/nvim/`. Deployed pieces: `init.lua`, `lua/`, 
 
 ## Contributing / personalizing
 
+Start with the [agent guide index](AGENTS.md). It links to per-app guides under `.config/`, the [Nix module map](nix/AGENTS.md) and [shared guides](docs/agents/). Follow those links for the area you are editing, including when using a client that only reads the root guide.
+
 1. Prefer adding new app modules under `nix/apps/` and importing them from `home.nix` or `home-darwin.nix`.
 2. Keep machine-local shell overrides in `~/.zshrc` (writable; it sources `~/.zshrc.home-manager`). Do not let home-manager manage `~/.zshrc` itself.
 3. Python CLI tools: declare in `nix/apps/uv-packages.nix` or `pipx-packages.nix`.
-4. **Docs follow code**: after any structural, install, keybinding, or module change, update **README.md** and/or **AGENTS.md** in the same change. Agents must treat this as mandatory (see AGENTS.md → *Documentation sync*).
+4. **Docs follow code**: after any structural, install, keybinding, or module change, update the affected guides and README in the same change. Follow the [documentation sync rules](AGENTS.md#documentation-sync-mandatory).
 
 ## License
 

@@ -1,0 +1,81 @@
+# Rex
+
+- Config lives in `.config/rex/init.lua`, deployed as a **read-only** symlink. Edit in-repo, then rebuild.
+
+For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the task socket and dashboard rendering see [SketchyBar](../../docs/agents/sketchybar.md).
+
+## Task titles
+
+- The current agent proposes titles using `.config/rex/title-rule.md`.
+  Home Manager merges a marked section into regular Codex/Grok AGENTS files after linking, skipping symlinks.
+  Claude imports the rule and Cursor receives it via `sessionStart` and `beforeSubmitPrompt` in Rex.
+  Resumed chats skip startup.
+  Keep the submit reminder independent of SketchyBar availability and never override other hook decisions.
+  Never send transcripts to another model.
+  Keep `rex-title` scoped to REX_BLOCK and its focused window, never the project session.
+  Change only default or previously managed labels.
+  Ownership hashes live under `~/Library/Caches/sketchybar-rex/title-*`.
+  SketchyBar re-reads block labels on notification and during scans.
+  Mirror Cursor terminal titles asynchronously via `rex-title --cursor-pid` only for the matching title owner.
+  Native mirrors may replace only defaults or prior mirrors.
+  Keep terminal titles as the fallback.
+
+## Session and repository pickers
+
+- Prefix: **`C-q`**.
+  `prefix+f` uses `tmux-sessionizer --rex-sessions` to pick an existing session by ID with fzf.
+  `prefix+p` runs `tmux-sessionizer --rex` for Git repositories.
+  Resolve the Rex executable before launching fzf and pass its quoted path to the preview shell, which can reset PATH.
+  Always launch a new floating layer and shell for `prefix+f/p/a/j`.
+  Never park or wake pickers.
+  Close legacy minimized layers only in the active window with a matching idle marker.
+  Start fzf concurrently with the live session or repository listing.
+  Pass the source ID from Lua and use a non-interactive /bin/sh for previews.
+  `cmd+k` retains the native picker.
+
+- `prefix+f/p` record destination and source IDs in writable `~/.config/rex/picker-pair` after a successful switch.
+  Keep those two IDs first, followed by older live IDs in most recently used order.
+  `prefix+f` uses fzf’s default bottom prompt and lists recent sessions first from the bottom, then unvisited sessions in Rex order, with the current session last.
+  `prefix+l` toggles the first two IDs when both sessions exist, otherwise uses `focus_history.reverse` excluding the current session.
+- Session names use the repo `basename` with no `tr . _`. New sessions start a plain shell in the selected directory.
+- `pick_git_session` remains in `init.lua` unbound, for rollback to Rex's native palette.
+- Switching the visible session from the script requires Remote Control in Rex Settings > General.
+
+## Worktrees
+
+- `prefix+w` runs `open_branch_worktree` from the invoking terminal's reported cwd (foreground cwd fallback).
+  Use Rex's native picker, `session.create` and queued `session.select`.
+  Deploy `.config/rex/rex-worktree` via `nix/apps/rex.nix`.
+  List local and remote-tracking refs without fetching.
+  Create only one directory level under the primary checkout's `.worktrees/`.
+  Replace every branch slash with `~` only in the directory name.
+  Keep slashes in Git refs and Rex labels.
+  Reuse existing checkouts, never force or reset.
+  Ignore only generated paths in local Git info/exclude.
+  Label sessions `<project basename>-<branch>` and match the cached session ID for that path plus the label, never the label alone.
+  Exercise with temporary repositories in `tests/test_rex_worktree.py`.
+
+## Agent navigation
+
+- `prefix+a` opens a fresh `agent-overview` layer via `tmux-sessionizer --rex-overview`.
+  Use two-line fzf records with full hidden block IDs.
+  Hide idle and completed rows after 30 minutes only in this view.
+  Ctrl-R refreshes without losing the query.
+  Keep public hook excerpts in memory through completion, clearing them on new work, removal or owner change.
+  Never capture terminal contents.
+- Agent jumps use `prefix+shift+a` (reverse through all panes) and `prefix+d` (newest unopened completion).
+  Preserve priority order across consecutive jumps despite read acknowledgements.
+  Refresh on membership changes or external focus changes.
+  Pass the original focused block to the listener and skip it.
+  `prefix+j` opens a fresh `agent-picker` via `tmux-sessionizer --rex-tasks`.
+  Keep the task list and public previews in memory via the user-only `tasks.sock` in the listener cache.
+  Preserve full block IDs and record cross-session jumps in picker-pair.
+  Resolve the window and macOS client from one live session inspection.
+  Activate Rex only for dashboard clicks.
+  Skip redundant block focus when the selected window already focuses the target.
+  Only acknowledge completions after successful focus.
+  Keep unopened items independent of the three recent rows.
+
+## Animation
+
+- Animation is app-wide (`client.setting.interface.animation.style` with `value=off`). `rex.set` is resume-rule settings only, and `session.new_layer` has no animation option. The app setting is Settings > Interface > Animation > Animation style; macOS Reduce Motion also forces animations off.
