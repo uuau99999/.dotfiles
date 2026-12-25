@@ -26,14 +26,14 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
   `prefix+f` uses `tmux-sessionizer --rex-sessions` to pick an existing session by ID with fzf.
   `prefix+p` runs `tmux-sessionizer --rex` for Git repositories.
   Resolve the Rex executable before launching fzf and pass its quoted path to the preview shell, which can reset PATH.
-  Always launch a new floating layer and shell for `prefix+f/p/a/j`.
+  Always launch a new floating layer and shell for `prefix+f/p/a/j/w`.
   Never park or wake pickers.
   Close legacy minimized layers only in the active window with a matching idle marker.
   Start fzf concurrently with the live session or repository listing.
   Pass the source ID from Lua and use a non-interactive /bin/sh for previews.
   `cmd+k` retains the native picker.
 
-- `prefix+f/p` record destination and source IDs in writable `~/.config/rex/picker-pair` after a successful switch.
+- `prefix+f/p/w` record destination and source IDs in writable `~/.config/rex/picker-pair` after a successful switch.
   Keep those two IDs first, followed by older live IDs in most recently used order.
   `prefix+f` uses fzf’s default bottom prompt and lists recent sessions first from the bottom, then unvisited sessions in Rex order, with the current session last.
   `prefix+l` toggles the first two IDs when both sessions exist, otherwise uses `focus_history.reverse` excluding the current session.
@@ -44,7 +44,10 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
 ## Worktrees
 
 - `prefix+w` runs `open_branch_worktree` from the invoking terminal's reported cwd (foreground cwd fallback).
-  Use Rex's native picker, `session.create` and queued `session.select`.
+  Use a fresh `worktree-manager` layer and `tmux-sessionizer --rex-worktrees`. Reserve stdout for the session ID and label so the shared switcher updates history on success.
+  Put existing worktrees first. Resolve listener task IDs to live Rex foreground directories and prefer the deepest matching checkout. Keep Git usable without the listener.
+  Enter opens, Ctrl-N branches from the selected ref, Ctrl-G runs Gitu, Ctrl-R refreshes with the query intact. Ctrl-I (Tab) previews the target and argv from user input or `~/.config/rex/worktree-init.json`. Require confirmation before running in a separate Init window.
+  Ctrl-D requires the exact branch name. Recheck checkout identity, cached sessions, live Rex terminal directories, ignored and untracked files, Git changes and remote reachability. Fail closed on unknown state. Protect primary, current, detached and locked checkouts. Keep branches and sessions intact.
   Deploy `.config/rex/rex-worktree` via `nix/apps/rex.nix`.
   List local and remote-tracking refs without fetching.
   Create only one directory level under the primary checkout's `.worktrees/`.

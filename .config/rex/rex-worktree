@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
-"""List branch choices and prepare one checkout for the Rex worktree action."""
+"""Manage Git checkouts and their Rex sessions from a fresh fzf panel."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
 import hashlib
+import json
+import os
+import shlex
+import socket
 from pathlib import Path
 import subprocess
 import sys
@@ -18,14 +24,16 @@ def branches(cwd):
     git(cwd, "rev-parse", "--show-toplevel")
     records = git(cwd, "worktree", "list", "--porcelain", "-z").split("\0\0")
     paths = {}
-    for record in records:
+    for index, record in enumerate(records):
         fields = dict(item.partition(" ")[::2] for item in record.split("\0") if item)
         if "branch" in fields:
             paths[fields["branch"]] = Path(fields["worktree"])
+        elif "detached" in fields:
+            paths[f"detached/{index}/{fields['HEAD']}"] = Path(fields["worktree"])
     root = Path(records[0].split("\0", 1)[0][len("worktree "):])
     if not root.is_dir() or "\n" in str(root) or "\t" in str(root):
         raise ValueError("Missing or unsupported primary worktree path")
-    refs = {}
+    refs = {key: "" for key in paths if key.startswith("detached/")}
     output = git(cwd, "for-each-ref", "--format=%(refname)%09%(symref)%09%(upstream)",
                  "refs/heads", "refs/remotes")
     for line in output.splitlines():
@@ -53,13 +61,25 @@ def exclude_checkout(root, target):
             stream.write(("\n" + pattern + "\n").encode())
 
 
-def checkout(cwd, root, paths, refs, ref):
+def checkout(cwd, root, paths, refs, ref, new_branch=None, *, preview=False):
     if ref not in refs:
         raise ValueError("Branch no longer exists. Reopen the picker.")
     remote = ref.startswith("refs/remotes/")
-    name = ref.split("/", 3)[3] if remote else ref[len("refs/heads/"):]
-    local = "refs/heads/" + name
-    if remote and local in refs and refs[local] != ref:
+    base = ref
+    if ref.startswith("detached/"):
+        base = ref.split("/")[-1]
+        name = "detached-" + base[:12]
+        local = ref
+    else:
+        name = ref.split("/", 3)[3] if remote else ref[len("refs/heads/"):]
+        local = "refs/heads/" + name
+    if new_branch is not None:
+        name = new_branch
+        local = "refs/heads/" + name
+        if not name or name.startswith("-") or local in refs:
+            raise ValueError("新分支名无效或已存在")
+        git(cwd, "check-ref-format", local)
+    elif remote and local in refs and refs[local] != ref:
         raise ValueError(f"Local {name} already exists with a different upstream. Select the local branch.")
     if local in paths:
         target = paths[local]
@@ -79,19 +99,32 @@ def checkout(cwd, root, paths, refs, ref):
                 break
             if (parent / ".git").exists():
                 raise ValueError(f"Nested checkout at {parent}")
+        if preview:
+            return target
         args = ["worktree", "add"]
-        if local in refs:
+        if new_branch:
+            args += ["--no-track", "-b", name, str(target), base]
+        elif local in refs:
             args += [str(target), name]
         else:
             args += ["--track", "-b", name, str(target), ref]
         git(cwd, *args)
         exclude_checkout(root, target)
-    if (not target.is_dir() or git(target, "rev-parse", "--show-toplevel") != str(target)
-            or git(target, "symbolic-ref", "HEAD") != local
-            or git(target, "rev-parse", "--path-format=absolute", "--git-common-dir") !=
-            git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")):
-        raise ValueError(f"Missing or mismatched checkout for {name}")
+    verify_checkout(root, target, local)
+    if preview:
+        return target
     return target, f"{root.name}-{name}"
+
+
+def verify_checkout(root, target, key):
+    if key.startswith("detached/"):
+        matches = git(target, "rev-parse", "HEAD") == key.split("/")[-1]
+    else:
+        matches = git(target, "symbolic-ref", "HEAD") == key
+    if (not matches or git(target, "rev-parse", "--show-toplevel") != str(target)
+            or git(target, "rev-parse", "--path-format=absolute", "--git-common-dir") !=
+            git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")):
+        raise ValueError("工作树已变化，请刷新")
 
 
 def main(cwd, ref=None):
@@ -104,14 +137,258 @@ def main(cwd, ref=None):
             print(key, title, " ".join(detail.split()), sep="\t")
         return
     target, label = checkout(cwd, root, paths, refs, ref)
+    print(target, label, session_file(target), sep="\t")
+
+
+def session_file(target):
     cache = Path.home() / ".cache/rex-worktrees"
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-    key = hashlib.sha256(str(target).encode()).hexdigest()
-    print(target, label, cache / key, sep="\t")
+    return cache / hashlib.sha256(str(target).encode()).hexdigest()
+
+
+def rex(*args):
+    result = subprocess.run(["rex", "--autostart=false", *args], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "无法读取 Rex 状态")
+    return result.stdout
+
+
+def sessions():
+    return {s["session_id"]: s.get("label") for s in json.loads(rex("ls", "--json"))["sessions"]}
+
+
+def cached_id(target):
+    try:
+        return session_file(target).read_text().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def open_session(target, label, command=None):
+    if label.startswith("-"):
+        raise ValueError("Rex 会话名不能以 - 开头")
+    sid = cached_id(target)
+    if not sid or sessions().get(sid) != label:
+        sid = json.loads(rex("new", label, "--cwd", str(target), "--json"))["session_id"]
+        session_file(target).write_text(sid + "\n")
+    if command:
+        rex("window", "new", "-s", sid, "Init", "--cwd", str(target), "--keep-open",
+            "--shell=none", "--json", "--", *command)
+    return sid, label
+
+
+def block_dir(bid):
+    data = json.loads(rex("block", "call", "process", "-s", bid, "-b", bid))
+    if data.get("last_exit") is not None and not data.get("child") and not data.get("foreground"):
+        return None
+    cwd = (data.get("foreground") or {}).get("cwd")
+    if not cwd or not os.path.isabs(cwd):
+        raise ValueError("无法确认 Rex 终端目录")
+    return Path(cwd).resolve()
+
+
+def agent_status(paths, pool):
+    result = {target: [] for target in paths.values()}
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(0.6)
+            client.connect(str(Path.home() / "Library/Caches/sketchybar-rex/tasks.sock"))
+            with client.makefile("r", encoding="utf-8") as stream:
+                tasks = json.load(stream)
+        pending = [(pool.submit(block_dir, bid), status, app) for bid, status, app, *_ in tasks]
+    except (ValueError, OSError, TypeError):
+        return result, "Agent 状态不可用"
+    warning = ""
+    for future, status, app in pending:
+        try:
+            cwd = future.result()
+        except (ValueError, OSError, AttributeError):
+            warning = "部分 Agent 目录未知"
+            continue
+        if cwd is None:
+            continue
+        # Nested worktrees also match the primary checkout.
+        owner = max((p for p in result if cwd.is_relative_to(p)), key=lambda p: len(p.parts), default=None)
+        if owner:
+            result[owner].append(f"{app} {status}")
+    return result, warning
+
+
+def git_status(target):
+    try:
+        raw = git(target, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--untracked-files=normal", "-z")
+        records = iter(raw.split("\0"))
+        changes = 0
+        ahead = ""
+        for line in records:
+            if line.startswith("# branch.ab "):
+                plus, minus = line.split()[2:]
+                ahead = f" ↑{plus[1:]} ↓{minus[1:]}"
+            elif line and not line.startswith("#"):
+                changes += 1
+                if line.startswith("2 "):
+                    next(records, None)
+        return (f"{changes} 个变更" if changes else "干净") + ahead
+    except (ValueError, OSError):
+        return "Git 状态未知"
+
+
+def printable(value):
+    return "".join(c if c.isprintable() else " " for c in str(value))
+
+
+def display_name(ref):
+    name = ref.split("/", 2)[2]
+    return "detached " + name[:12] if ref.startswith("detached/") else name
+
+
+def choices(cwd, root, paths, refs):
+    current = Path(git(cwd, "rev-parse", "--show-toplevel"))
+    keys = sorted(refs, key=lambda k: (k not in paths, paths.get(k) != current,
+                                       k.startswith("refs/remotes/")))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        stats = {p: pool.submit(git_status, p) for p in paths.values()}
+        agents, warning = agent_status(paths, pool)
+    rows = []
+    for index, ref in enumerate(keys):
+        name = display_name(ref)
+        target = paths.get(ref)
+        if target:
+            kind = "主目录" if target == root else "工作树"
+            marker = "●" if target == current else " "
+            detail = "  ·  ".join([stats[target].result(), *agents[target], str(target)])
+            row = f"{marker} {kind}  {name:<26}  {detail}"
+        else:
+            kind = "远程" if ref.startswith("refs/remotes/") else "本地"
+            row = f"  {kind}    {name}"
+        rows.append(f"{index}\t{printable(row)}")
+    return keys, rows, warning
+
+
+def remove_checkout(cwd, ref, target):
+    root, paths, refs = branches(cwd)
+    if not ref.startswith("refs/heads/"):
+        raise ValueError("仅支持清理关联本地分支的工作树")
+    if target == root or Path(cwd).resolve().is_relative_to(target):
+        raise ValueError("不能清理主目录或当前工作树")
+    if paths.get(ref) != target or target.resolve() != target or ref not in refs:
+        raise ValueError("工作树已变化，请刷新")
+    if cached_id(target) in sessions():
+        raise ValueError("请先关闭关联的 Rex 会话")
+    bids = rex("block", "ls", "-A", "-q", "--short=false").splitlines()
+    if not bids:
+        raise ValueError("无法确认 Rex 终端状态")
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for directory in pool.map(block_dir, bids):
+            if directory and directory.is_relative_to(target):
+                raise ValueError("仍有 Rex 终端或 Agent 在使用此目录")
+    # Recheck Git after the live terminal scan. Git enforces locks and submodule safety.
+    verify_checkout(root, target, ref)
+    if git(target, "status", "--porcelain", "--ignored", "--untracked-files=normal",
+           "--ignore-submodules=none"):
+        raise ValueError("存在未提交、未跟踪或已忽略的文件，请先处理")
+    upstream = refs[ref]
+    remote = [upstream] if upstream.startswith("refs/remotes/") else ["--remotes"]
+    if git(target, "rev-list", "-1", "HEAD", "--not", *remote):
+        raise ValueError("存在未推送提交或缺少远程跟踪记录")
+    git(root, "worktree", "remove", str(target))
+    session_file(target).unlink(missing_ok=True)
+
+
+def init_command(root, target):
+    config = Path.home() / ".config/rex/worktree-init.json"
+    command = None
+    if config.exists():
+        settings = json.loads(config.read_text())
+        if not isinstance(settings, dict):
+            raise ValueError("worktree-init.json 应为按项目路径配置的对象")
+        command = settings.get(str(root))
+    if command is None:
+        command = shlex.split(input("输入初始化命令（不经 shell，留空取消）> "))
+        if not command:
+            return None
+    if not isinstance(command, list) or not command or not all(isinstance(s, str) and s.isprintable() for s in command):
+        raise ValueError("初始化命令应为非空字符串数组")
+    print(f"目录  {printable(target)}\n命令  {shlex.join(command)}")
+    return command if input("确认运行？输入 yes > ") == "yes" else None
+
+
+def panel(cwd):
+    query = ""
+    while True:
+        root, paths, refs = branches(cwd)
+        keys, rows, warning = choices(cwd, root, paths, refs)
+        header = ("Enter 打开或创建    Ctrl-N 从所选分支新建    Ctrl-R 刷新\n"
+                  "Ctrl-G Git    Ctrl-I 初始化    Ctrl-D 清理    Esc 关闭")
+        if warning:
+            header += "\n" + warning
+        result = subprocess.run(["fzf", "--layout=reverse", "--no-sort", "--no-multi",
+                                 "--delimiter=\t", "--with-nth=2..", "--print-query",
+                                 "--expect=ctrl-n,ctrl-g,ctrl-d,ctrl-r,tab", "--header", header,
+                                 "--prompt", printable(root.name) + " › ", "--query", query],
+                                input="\n".join(rows), text=True, stdout=subprocess.PIPE)
+        if result.returncode in (1, 130):
+            return
+        if result.returncode:
+            raise ValueError("fzf 启动失败")
+        query, action, row = result.stdout.split("\n", 2)
+        if action == "ctrl-r" or not row.strip():
+            continue
+        ref = keys[int(row.split("\t", 1)[0])]
+        name = display_name(ref)
+        target = paths.get(ref)
+        try:
+            if action in ("ctrl-g", "ctrl-d") and not target:
+                raise ValueError("请先用 Enter 打开该分支的工作树")
+            if action == "ctrl-g":
+                verify_checkout(root, target, ref)
+                subprocess.run(["gitu"], cwd=target, stdout=sys.stderr, check=True)
+                continue
+            if action == "ctrl-d":
+                if ref.startswith("detached/"):
+                    raise ValueError("分离 HEAD 的工作树不支持清理")
+                if target == root or cwd.is_relative_to(target):
+                    raise ValueError("不能清理主目录或当前工作树")
+                print(f"仅移除工作树，保留分支 {name}\n{printable(target)}")
+                if input("输入完整分支名确认，留空取消 > ") == name:
+                    print("正在检查 Rex 终端与 Git 状态…", flush=True)
+                    remove_checkout(cwd, ref, target)
+                    query = ""
+                continue
+            command = planned = None
+            if action == "tab":
+                planned = checkout(cwd, root, paths, refs, ref, preview=True)
+                command = init_command(root, planned)
+                if not command:
+                    continue
+            new = None
+            if action == "ctrl-n":
+                new = input(f"基于 {name} 新建分支，留空取消 > ").strip()
+                if not new:
+                    continue
+            fresh = branches(cwd)
+            if fresh[0] != root or fresh[1].get(ref) != target:
+                raise ValueError("工作树已变化，请重试")
+            directory, label = checkout(cwd, *fresh, ref, new)
+            if command and directory != planned:
+                raise ValueError("初始化路径已变化，请重新确认")
+            return open_session(directory, label, command)
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(printable(exc))
+            input("按 Enter 返回面板…")
 
 
 if __name__ == "__main__":
     try:
-        main(*sys.argv[1:])
+        if sys.argv[1:] == ["--panel"]:
+            # Only the selected ID and label go to the shared session switcher.
+            with redirect_stdout(sys.stderr):
+                selected = panel(Path.cwd())
+            if selected:
+                print(*selected, sep="\t")
+        else:
+            main(*sys.argv[1:])
+    except (KeyboardInterrupt, EOFError):
+        pass
     except (ValueError, OSError, RuntimeError) as exc:
         sys.exit(str(exc))

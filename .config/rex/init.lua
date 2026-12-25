@@ -344,76 +344,13 @@ local function read_first_line(path)
   return line or ""
 end
 
--- Always resolve the invoking pane's cwd again, even in a reused window.
-local function worktree_command(cwd, ref)
-  local argv = { home .. "/.local/bin/rex-worktree", cwd }
-  if ref then argv[#argv + 1] = ref end
-  local result, err = rex.exec(argv, { timeout = ref and 120 or 10 })
-  if not result or not result.ok then
-    error((result and result.stderr) or err or "Worktree command failed", 0)
-  end
-  return result.stdout
-end
-
-rex.action{
-  name = "open_branch_worktree",
-  title = "Git: Open Branch Worktree",
-  category = "Git",
-  run = function()
-    local cwd = current_pwd()
-    if not cwd or cwd == "" then
-      local process = rex.block.call("com.superlogical.terminal", "process", {})
-      cwd = process and process.foreground and process.foreground.cwd
-    end
-    if not cwd or cwd:sub(1, 1) ~= "/" then error("No local terminal directory", 0) end
-    local items = {}
-    for ref, title, detail in worktree_command(cwd):gmatch("([^\t\n]+)\t([^\t\n]+)\t([^\n]+)") do
-      items[#items + 1] = { id = ref, title = title, subtitle = detail }
-    end
-    local ref = rex.ui.pick{ title = "Git Worktrees", placeholder = "Filter branches", items = items }
-    if not ref then return end
-    local target, label, cache = worktree_command(cwd, ref):match("^([^\t]+)\t([^\t]+)\t([^\n]+)")
-    if not target then error("Invalid worktree response", 0) end
-
-    -- Labels can collide across repositories. Reuse only our exact path's live session.
-    local previous = read_first_line(cache)
-    if previous then
-      local list, err = rex.call("session.list", {})
-      if not list then error(err or "session.list failed", 0) end
-      for _, session in ipairs(list.sessions or {}) do
-        if session.session_id == previous and session.label == label then
-          rex.client.queue("session.select", { session_id = previous })
-          return
-        end
-      end
-    end
-    local created, err = rex.call("session.create", {
-      label = label,
-      initial_windows = { {
-        layout = rex.layout.block{
-          flavor = "com.superlogical.terminal.shell",
-          options = { cwd = target },
-        },
-      } },
-    })
-    if not created then error(err or "session.create failed", 0) end
-    local file = io.open(cache, "w")
-    if file then
-      file:write(created.session_id, "\n")
-      file:close()
-    end
-    rex.client.queue("session.select", { session_id = created.session_id })
-  end,
-}
-rex.bind("ctrl+q>w", "open_branch_worktree")
-
 local function picker_idle_path(block_id)
   local name = string.gsub(block_id, ":", "_")
   return home .. "/.cache/rex-picker/" .. name .. ".idle"
 end
 
 -- Each invocation starts a fresh picker. Only old configurations left idle layers.
-local function open_shell_picker(ctx, label, mode)
+local function open_shell_picker(ctx, label, mode, cwd)
   local view = rex.session.view{}
   local session_id = (view and view.session_id) or (ctx and ctx.session_id)
   local window_id = view and view.active_window_id
@@ -450,7 +387,7 @@ local function open_shell_picker(ctx, label, mode)
       options = {
         command = command,
         shell = "none",
-        cwd = current_pwd(),
+        cwd = cwd or current_pwd(),
       },
     },
   }
@@ -459,6 +396,22 @@ local function open_shell_picker(ctx, label, mode)
     rex.session.set_block_label{ block_id = r.block_ids[1], label = label }
   end
 end
+
+rex.action{
+  name = "open_branch_worktree",
+  title = "Git: Manage Worktrees",
+  category = "Git",
+  run = function(ctx)
+    local cwd = current_pwd()
+    if not cwd or cwd == "" then
+      local process = rex.block.call("com.superlogical.terminal", "process", {})
+      cwd = process and process.foreground and process.foreground.cwd
+    end
+    if not cwd or cwd:sub(1, 1) ~= "/" then error("No local terminal directory", 0) end
+    open_shell_picker(ctx, "worktree-manager", "--rex-worktrees", cwd)
+  end,
+}
+rex.bind("ctrl+q>w", "open_branch_worktree")
 
 rex.action{
   name = "open_session_picker",

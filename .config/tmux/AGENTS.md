@@ -14,6 +14,7 @@
   `--rex` or a Rex terminal (`REX_BLOCK`) uses Rex sessions instead: repo basename as the label, plain shell on create, then `rex -C <client> do session.select`.
   Remote Control must be on.
   Repository discovery walks the `~/.tmux-repo` roots at depth 0-2 with bash globs, pruning nested repos, without forking `test` per directory.
+  `--rex-worktrees` lets the Python panel prepare the checkout and session. Share client selection and switch history with the session and project pickers. Empty output cancels.
   `--session-id` from Lua skips the `rex whoami` lookup.
 
 Read the [Rex picker rules](../rex/AGENTS.md) for Rex mode. Check syntax with `bash -n .config/tmux/tmux-sessionizer` from the repository root. Verify tmux reload with `prefix+r`.

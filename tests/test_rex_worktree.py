@@ -1,5 +1,7 @@
 """Integration tests against temporary Git repositories, without a live Rex app."""
 import os
+import runpy
+from unittest.mock import patch, MagicMock
 from pathlib import Path
 import subprocess
 import tempfile
@@ -21,6 +23,10 @@ class WorktreeTests(unittest.TestCase):
         self.git("-c", "user.name=Tester", "-c", "user.email=test@example.org",
                  "commit", "-qm", "initial", "--allow-empty")
         self.git("branch", "feature/foo")
+        env = patch.dict(os.environ, self.env)
+        env.start()
+        self.addCleanup(env.stop)
+        self.w = runpy.run_path(str(HELPER))["panel"].__globals__
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", self.root, *args], env=self.env, text=True).strip()
@@ -104,3 +110,118 @@ class WorktreeTests(unittest.TestCase):
         (occupied / "keep").write_text("original")
         self.run_helper("refs/heads/feature/foo", fail=True)
         self.assertEqual((occupied / "keep").read_text(), "original")
+
+    def test_new_branch_from_remote_and_cancel_preview(self):
+        ref = "refs/remotes/origin/base"
+        self.git("update-ref", ref, "HEAD")
+        self.git("-c", "user.name=T", "-c", "user.email=t@example.org",
+                 "commit", "-qm", "advance", "--allow-empty")
+        args = (self.root, *self.w["branches"](self.root), ref)
+        planned = self.w["checkout"](*args, preview=True)
+        self.assertFalse(planned.exists())
+        target, label = self.w["checkout"](*args, "new/topic/sub")
+        self.assertEqual(label, "demo repo-new/topic/sub")
+        self.assertEqual(target.name, "new~topic~sub")
+        self.assertEqual(self.git("-C", target, "rev-parse", "HEAD"), self.git("rev-parse", ref))
+        for bad in ("main", "../wrong", "-f", "@{-1}"):
+            with self.assertRaises(ValueError):
+                self.w["checkout"](*args, bad)
+
+    def test_detached_checkout_is_visible_and_protected(self):
+        target = self.home / "detached"
+        self.git("worktree", "add", "-q", "--detach", str(target), "HEAD")
+        ref = next(k for k in self.w["branches"](self.root)[1] if k.startswith("detached/"))
+        self.assertEqual(self.run_helper(ref).split("\t")[0], str(target))
+        with self.assertRaises(ValueError):
+            self.w["remove_checkout"](self.root, ref, target)
+
+    def test_order_and_agent_attribution(self):
+        target = Path(self.run_helper("refs/heads/feature/foo").split("\t")[0])
+        self.git("branch", "aaa")
+        (target / "change").touch()
+        client = MagicMock()
+        with patch("socket.socket", return_value=client), patch("json.load", return_value=[
+                ["block:1", "运行中", "Codex", "", "", "", "secret-message"]]), patch.dict(
+                    self.w, block_dir=lambda bid: target / "src"):
+            keys, rows, warning = self.w["choices"](target, *self.w["branches"](target))
+        self.assertFalse(warning)
+        self.assertEqual(keys[:2], ["refs/heads/feature/foo", "refs/heads/main"])
+        self.assertIn("1 个变更", rows[0])
+        self.assertIn("Codex 运行中", rows[0])
+        self.assertNotIn("secret-message", rows[0])
+        self.assertNotIn("Codex", rows[1])
+
+    def test_cleanup_requires_clean_published_idle_checkout(self):
+        ref = "refs/heads/feature/foo"
+        target = Path(self.run_helper(ref).split("\t")[0])
+        remove = self.w["remove_checkout"]
+        with patch.dict(self.w, sessions=lambda: {}, rex=lambda *args: "block:1\n",
+                        block_dir=lambda bid: self.root):
+            with self.assertRaisesRegex(ValueError, "主目录"):
+                remove(self.root, "refs/heads/main", self.root)
+            with self.assertRaisesRegex(ValueError, "当前"):
+                remove(target, ref, target)
+            with self.assertRaisesRegex(ValueError, "未推送"):
+                remove(self.root, ref, target)
+            self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+            self.git("worktree", "lock", str(target))
+            with self.assertRaises(ValueError):
+                remove(self.root, ref, target)
+            self.git("worktree", "unlock", str(target))
+            with (self.root / ".git/info/exclude").open("a") as out:
+                out.write("\n.env\n")
+            for name in (".env", "untracked"):
+                (target / name).touch()
+                with self.assertRaisesRegex(ValueError, "文件"):
+                    remove(self.root, ref, target)
+                (target / name).unlink()
+            with patch.dict(self.w, block_dir=lambda bid: target / "subdir"):
+                with self.assertRaisesRegex(ValueError, "终端"):
+                    remove(self.root, ref, target)
+            self.w["session_file"](target).write_text("session:1")
+            with patch.dict(self.w, sessions=lambda: {"session:1": "renamed"}):
+                with self.assertRaisesRegex(ValueError, "会话"):
+                    remove(self.root, ref, target)
+            self.assertTrue(target.exists())
+            remove(self.root, ref, target)
+            self.assertFalse(target.exists())
+            self.assertEqual(self.git("rev-parse", ref), self.git("rev-parse", "HEAD"))
+
+    def test_init_confirmation_and_exact_session_reuse(self):
+        config = self.home / ".config/rex/worktree-init.json"
+        config.parent.mkdir(parents=True)
+        config.write_text('{"%s":["pnpm","install"]}' % self.root)
+        with patch("builtins.print"), patch("builtins.input", side_effect=["no", "yes"]):
+            self.assertIsNone(self.w["init_command"](self.root, self.root))
+            command = self.w["init_command"](self.root, self.root)
+        self.assertEqual(command, ["pnpm", "install"])
+        rex = MagicMock(return_value='{"session_id":"session:2"}')
+        label = "demo repo-main"
+        self.w["session_file"](self.root).write_text("session:1")
+        with patch.dict(self.w, sessions=lambda: {"session:1": "other", "session:2": label}, rex=rex):
+            self.w["open_session"](self.root, label)
+            rex.assert_called_once_with("new", label, "--cwd", str(self.root), "--json")
+            rex.reset_mock()
+            self.w["open_session"](self.root, label, command)
+            rex.assert_called_once_with("window", "new", "-s", "session:2", "Init", "--cwd",
+                                        str(self.root), "--keep-open", "--shell=none", "--json",
+                                        "--", "pnpm", "install")
+
+    def test_refresh_and_cancel_cleanup_keep_query(self):
+        target = Path(self.run_helper("refs/heads/feature/foo").split("\t")[0])
+        real_run = subprocess.run
+        events = iter(["foo\nctrl-r\n1\tfoo\n", "foo\nctrl-d\n1\tfoo\n", None])
+        queries = []
+
+        def run(argv, **kwargs):
+            if argv[0] != "fzf":
+                return real_run(argv, **kwargs)
+            queries.append(argv[argv.index("--query") + 1])
+            event = next(events)
+            return subprocess.CompletedProcess(argv, 0 if event else 130, event)
+
+        with patch("subprocess.run", side_effect=run), patch("builtins.input", return_value=""), \
+                patch("builtins.print"), patch.dict(self.w, rex=MagicMock(side_effect=AssertionError)):
+            self.assertIsNone(self.w["panel"](self.root))
+        self.assertEqual(queries, ["", "foo", "foo"])
+        self.assertTrue(target.exists())

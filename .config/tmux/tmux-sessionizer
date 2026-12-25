@@ -14,6 +14,11 @@ source_session_arg=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --rex-worktrees)
+      rex_mode=1
+      task_mode=worktrees
+      shift
+      ;;
     --rex-overview)
       rex_mode=1
       task_mode=overview
@@ -213,7 +218,7 @@ if [[ "$rex_mode" -eq 1 ]]; then
   fi
 
   run_rex_picker_once() {
-    if [[ -n "$task_mode" ]]; then
+    if [[ "$task_mode" == overview || "$task_mode" == pick ]]; then
       python3 "$HOME/.config/sketchybar/plugins/rex_agents.py" tasks "$task_mode" ||
         pause_and_fail "AI task picker unavailable. Check the SketchyBar listener."
       return 0
@@ -226,7 +231,13 @@ if [[ "$rex_mode" -eq 1 ]]; then
 
     local sessions_json="" selected="" session_id="" label=""
 
-    if [[ "$sessions_only" -eq 1 ]]; then
+    if [[ "$task_mode" == worktrees ]]; then
+      selected="$(python3 "$HOME/.local/bin/rex-worktree" --panel)" ||
+        pause_and_fail "Worktree 面板启动失败，请检查当前 Git 仓库。"
+      [[ -n "$selected" ]] || return 0
+      session_id="${selected%%$'\t'*}"
+      label="${selected#*$'\t'}"
+    elif [[ "$sessions_only" -eq 1 ]]; then
       # Start fzf while Rex and jq populate its input.
       selected="$(
         list_sessions_json |
