@@ -412,67 +412,20 @@ local function picker_idle_path(block_id)
   return home .. "/.cache/rex-picker/" .. name .. ".idle"
 end
 
-local function picker_expected_idle()
-  local version = read_first_line(home .. "/.config/tmux/tmux-sessionizer.version")
-  return "idle:" .. (version or "")
-end
-
--- prefix+f/p open shell pickers in floating layers. A finished picker stays
--- alive, minimized, and waits for the next trigger so its layer, terminal and
--- shell are reused. pick_git_session stays defined above, unbound, so the
--- native palette can be restored later.
+-- Each invocation starts a fresh picker. Only old configurations left idle layers.
 local function open_shell_picker(ctx, label, mode)
   local view = rex.session.view{}
   local session_id = (view and view.session_id) or (ctx and ctx.session_id)
   local window_id = view and view.active_window_id
   local _, layer = find_window_floating_layer(view, window_id, label)
-  if layer then
-    local block = layer.blocks and layer.blocks[1]
-    local block_id = block and block.block_id
-    local idle_state = block_id and read_first_line(picker_idle_path(block_id))
-    local expected_idle = picker_expected_idle()
-    local stale = idle_state ~= nil
-      and idle_state:sub(1, 5) == "idle:"
-      and idle_state ~= expected_idle
-
-    if stale then
-      local closed, close_err = rex.session.close_layer{
-        session_id = session_id,
-        layer_id = layer.layer_id,
-      }
-      if not closed then error(close_err or (label .. ": close stale layer failed"), 0) end
-      if block_id then os.remove(picker_idle_path(block_id)) end
-    elseif layer.state == "minimized" and block_id and idle_state == expected_idle then
-      local ok, err = rex.session.set_layer_state{
-        layer_id = layer.layer_id,
-        state = "normal",
-        focus = true,
-      }
-      if not ok then error(err or (label .. ": focus failed"), 0) end
-      local sent, send_err = rex.call("block.event", {
-        session_id = session_id,
-        block_id = block_id,
-        event = {
-          type = "paste",
-          payload = { text = "x\n" },
-        },
-      })
-      if sent then return end
-      rex.log("warn", label .. ": trigger failed: " .. tostring(send_err))
-      rex.session.close_layer{
-        session_id = session_id,
-        layer_id = layer.layer_id,
-      }
-      os.remove(picker_idle_path(block_id))
-      -- Fall through and create a fresh picker layer.
-    else
-      local ok, err = rex.session.set_layer_state{
-        layer_id = layer.layer_id,
-        state = "normal",
-        focus = true,
-      }
-      if not ok then error(err or (label .. ": focus failed"), 0) end
-      return
+  if layer and layer.state == "minimized" then
+    local blocks = layer.blocks or {}
+    local bid = #blocks == 1 and blocks[1].block_id
+    local marker = bid and picker_idle_path(bid)
+    if marker and (read_first_line(marker) or ""):match("^idle:") then
+      local ok, err = rex.session.close_layer{ session_id = session_id, layer_id = layer.layer_id }
+      if not ok then error(err or (label .. ": close old picker failed"), 0) end
+      os.remove(marker)
     end
   end
 
@@ -480,7 +433,6 @@ local function open_shell_picker(ctx, label, mode)
     "bash",
     home .. "/.config/tmux/tmux-sessionizer",
     mode,
-    "--persistent",
   }
   if session_id and session_id ~= "" then
     command[#command + 1] = "--session-id"
