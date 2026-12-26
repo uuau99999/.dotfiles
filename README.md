@@ -266,7 +266,7 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `prefix + ]` | Paste the clipboard into the focused pane |
 | `prefix + 1..9` | Go to tab |
 | `prefix + l` | Toggle to the other of the two most recently used sessions |
-| `prefix + a` | Open the searchable agent overview with status and latest message |
+| `prefix + a` | Search live agents, inspect worktrees and accept pending reviews |
 | `prefix + shift+a` | Cycle backwards through all agent panes, including idle panes |
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
 | `prefix + d` | Jump to the newest unopened completion outside the current pane |
@@ -303,7 +303,19 @@ New checkout paths are ignored locally via Git's `info/exclude` when needed. The
 
 **Agent navigation** requires Rex Remote Control and the macOS SketchyBar listener. Priority runs from permission requests to other blocked tasks, errors, unopened completions, running tasks and idle panes. Reverse cycling wraps around and keeps its order until membership or external focus changes. Use `prefix+l` to return after switching sessions.
 
-**Agent overview** (`prefix+a`) shows each task on two lines with its status, app, session, title, time in state and latest available public assistant excerpt. Type to filter by task or message. Ctrl-R refreshes the snapshot and keeps the query. Enter jumps to the selected pane. Esc closes without changing focus or marking tasks read. The overview hides idle and completed tasks after 30 minutes, including unopened completions. Running, blocked and failed tasks remain visible. Use `prefix+j` for all panes or `prefix+d` for unopened completions regardless of age. Excerpts stay in memory and can be unavailable after a listener restart.
+**Agent overview** (`prefix+a`) lists live tasks, pending reviews and recent idle panes. Type to filter by project, task or public message. Ordinary idle and completed rows expire from this view after 30 minutes. Pending reviews remain until you accept them, even after the pane closes or the listener restarts. Each observed turn has its own review. The review row shows completion time and elapsed work time. Opening a pane clears its unread indicator independently of review status.
+
+| Key in the overview | Action |
+| --- | --- |
+| Enter | Jump to the matching live task |
+| Ctrl+G / Ctrl+N | Open Gitu / Neovim in the task directory and return to the overview on exit |
+| Ctrl+T | Enter a verification command, confirm with `y`, then see the output and exit code in the panel |
+| Ctrl+X | Confirm the selected review with `y`. An empty answer cancels. This leaves the checkout and agent untouched |
+| Ctrl+R / Esc | Refresh with the current search / close |
+
+Commands run directly without shell expansion. Check the displayed directory before confirming. Verification does not automatically accept a review. If a pane is gone or has moved on to another turn, use the saved directory for inspection. An unavailable directory prevents local actions.
+
+The listener stores pending metadata under `~/.local/state/rex/reviews/` with one private file per turn. Only the block ID, app, directory, timestamps and duration are saved. Titles and replies stay in memory. Older turns may therefore show only their project, time and path. Accepting removes the selected file. The panel can still read pending reviews when the listener is offline. Use `prefix+j` for all live panes and `prefix+d` for unopened completions.
 
 Both `prefix+a` and `prefix+j` start a fresh floating terminal and read the current task list on every invocation. Enter or Esc ends the picker process. The full task picker (`prefix+j`) preview shows the available public update, time in the current state, and Git branch and change count when the terminal reports a local repository. Enter focuses the selected pane. Esc leaves the queue unchanged.
 

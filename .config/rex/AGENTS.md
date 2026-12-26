@@ -62,7 +62,9 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
 
 - `prefix+a` opens a fresh `agent-overview` layer via `tmux-sessionizer --rex-overview`.
   Use two-line fzf records with full hidden block IDs.
-  Hide idle and completed rows after 30 minutes only in this view.
+  Hide ordinary idle and completed rows after 30 minutes only in this view. Keep pending reviews until explicit Ctrl-X confirmation. Reading and accepting are independent.
+  Ctrl-G and Ctrl-N open Gitu and Neovim in the recorded directory. Ctrl-T prompts for argv and confirmation before running a check. Return to the overview and preserve the query after tools exit.
+  Use a hidden review key for pending rows. Match the exact live turn before jumping. Never fall back to the picker directory.
   Ctrl-R refreshes without losing the query.
   Keep public hook excerpts in memory through completion, clearing them on new work, removal or owner change.
   Never capture terminal contents.

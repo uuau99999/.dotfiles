@@ -303,3 +303,134 @@ class Tasks(unittest.TestCase):
     def test_overview_escape_never_focuses(self, run, sock, rows):
         rex.task_command("overview", "")
         sock.assert_not_called()
+
+
+class Reviews(unittest.TestCase):
+    def setUp(self):
+        from contextlib import ExitStack
+        import tempfile
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.cwd = home / "app with spaces"
+        self.cwd.mkdir()
+        stack.enter_context(patch.object(rex.reviews, "DIRECTORY", home / "reviews"))
+        self.pool = stack.enter_context(rex.ThreadPoolExecutor(max_workers=2))
+        self.cli = Mock(return_value=json.dumps({"foreground": {"cwd": str(self.cwd)}}))
+        self.restart()
+
+    def restart(self):
+        self.ui = rex.Island(recorder=rex.reviews.Recorder(self.pool, self.cli))
+
+    def state(self, state, pid=42, **fields):
+        self.ui.records["block:1"] = {"": dict(app="Codex", state=state, owner={"pid": pid}, **fields)}
+        self.ui.refresh("block:1")
+
+    def finish(self):
+        self.state("working")
+        self.state("blocked")
+        self.ui.labels["block:1"] = "private title"
+        self.ui.public_updates["block:1"] = ("secret", "private answer")
+        self.state("done", updated_at="2026-12-25T00:00:00Z")
+        key = self.ui.reviews.completed["block:1"].result(timeout=2)
+        return "review:" + key, rex.reviews.pending()[key]
+
+    def rows(self):
+        return rex.reviews.combine(list(self.ui.task_rows()), rex.reviews.pending())
+
+    def test_read_and_accept_are_independent(self):
+        key, record = self.finish()
+        self.state("idle")
+        row, = self.rows()
+        self.assertEqual(row[1], "待验收·未读")
+        self.assertEqual(row[-1], "private answer")
+        with patch.object(rex, "focus_block", return_value=None):
+            self.ui.mouse(["tasks", "pick", ["block:1", "source"]])
+        self.assertNotIn("block:1", self.ui.unread)
+        self.assertEqual(self.rows()[0][1], "待验收")
+        path, = rex.reviews.DIRECTORY.glob("*.json")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(rex.reviews.DIRECTORY.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(set(json.loads(path.read_text())),
+                         {"block", "app", "cwd", "finished", "elapsed", "status_time"})
+        self.assertNotIn("private answer", path.read_text())
+        self.assertNotIn("private title", path.read_text())
+        with patch("builtins.input", side_effect=["", "y"]):
+            rex.reviews.action(key, record, "ctrl-x", self.cli, {})
+            self.assertTrue(path.exists())
+            rex.reviews.action(key, record, "ctrl-x", self.cli, {})
+        self.assertFalse(self.rows())
+        self.assertFalse(rex.reviews.pending())
+        self.assertIn("block:1", self.ui.agents)
+
+    def test_restart_and_removed_block_keep_old_reviews(self):
+        key, record = self.finish()
+        self.restart()
+        self.state("done", updated_at="2026-12-25T00:00:00Z")
+        self.assertEqual(len(self.rows()), 1)
+        self.assertEqual(self.rows()[0][0], key)
+        self.ui.remove("block:1")
+        row, = self.rows()
+        self.assertEqual(row[6], str(self.cwd))
+        row[5] = "999:59"
+        self.assertEqual(len(rex.overview_items([row], 100)), 1)
+        with self.assertRaisesRegex(ValueError, "离线"):
+            rex.reviews.action(key, record, "", self.cli, {})
+
+    def test_old_review_never_targets_new_turn(self):
+        first, older = self.finish()
+        self.state("working")
+        self.assertEqual(len(self.rows()), 2)
+        second, newer = self.finish()
+        self.assertNotEqual(first, second)
+        self.assertEqual(len(rex.reviews.pending()), 2)
+        live = {row[0]: row for row in self.ui.task_rows()}
+        with self.assertRaisesRegex(ValueError, "切换任务"):
+            rex.reviews.action(first, older, "", self.cli, live)
+        self.assertEqual(rex.reviews.action(second, newer, "", self.cli, live), "block:1")
+        with patch("builtins.input", return_value="y"):
+            rex.reviews.action(first, older, "ctrl-x", self.cli, live)
+        self.assertEqual(set(rex.reviews.pending()), {second.removeprefix("review:")})
+        self.assertIn("block:1", self.ui.unread)
+
+    def test_no_review_for_passive_discovery_error_or_owner_change(self):
+        self.state("done")
+        self.state("working")
+        self.state("error")
+        self.state("idle")
+        self.state("working")
+        self.state("done", pid=43)
+        self.assertFalse(self.ui.reviews.completed)
+        self.assertFalse(rex.reviews.pending())
+
+    def test_tools_and_manual_checks_use_recorded_directory(self):
+        key, record = self.finish()
+        self.ui.remove("block:1")
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run:
+            for shortcut, tool in (("ctrl-g", "gitu"), ("ctrl-n", "nvim")):
+                rex.reviews.action(key, record, shortcut, self.cli, {})
+                run.assert_called_with([tool], cwd=str(self.cwd), check=True)
+            run.reset_mock()
+            with patch("builtins.print"), patch("builtins.input", side_effect=[
+                    "test", "", "test 'a b' ';'", "y", ""]) as prompt:
+                rex.reviews.action(key, record, "ctrl-t", self.cli, {})
+                run.assert_not_called()
+                rex.reviews.action(key, record, "ctrl-t", self.cli, {})
+                run.assert_called_once_with(["test", "a b", ";"], cwd=str(self.cwd))
+                self.assertIn("失败", prompt.call_args.args[0])
+            self.cwd.rmdir()
+            with self.assertRaisesRegex(ValueError, "原工作目录"):
+                rex.reviews.action(key, record, "ctrl-g", self.cli, {})
+        self.assertTrue(rex.reviews.pending())
+
+    def test_offline_overview_accepts_exact_record_and_keeps_query(self):
+        key, record = self.finish()
+        self.restart()
+        with patch.object(rex, "task_rows", side_effect=ConnectionRefusedError), \
+                patch.object(subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0, f"app\nctrl-x\n{key}\n"),
+                    subprocess.CompletedProcess([], 130)]) as run, \
+                patch("builtins.print"), patch("builtins.input", return_value="y"):
+            self.assertIsNone(rex.overview())
+        self.assertIn("app", run.call_args.args[0])
+        self.assertFalse(rex.reviews.pending())

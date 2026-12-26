@@ -81,6 +81,13 @@ Applies to `.config/sketchybar/`, `nix/apps/sketchybar.nix` and the Rex listener
 - Keep the latest completion per block ID in memory, newest first, with titles and elapsed times for up to three distinct panes.
 - Bind each click script to the full block ID, keep row order stable while hovering, and select the current session and window with the macOS client before focusing the pane.
 
+## Pending reviews
+
+- `plugins/rex_reviews.py` keeps a separate queue from unread and recent completions. Capture the local working directory asynchronously on entry to working or blocked. Save one private file per observed transition to done or idle from the same owner, using atomic rename under `~/.local/state/rex/reviews/`.
+- Persist only block ID, app, directory, completion time, duration and status timestamp. Keep titles, public replies, commands and output out of storage. Clear live associations on owner change, new work or removal without deleting earlier reviews.
+- Preserve the first seven fields on `tasks.sock`. The optional eighth field identifies a saved turn or its native status timestamp for restart matching. Never attach a newer reply to an older review by block ID alone.
+- Only explicit acceptance removes a file. Keep the queue accessible from `prefix+a` if the listener is offline. Use temporary directories for review tests.
+
 ## Layout and transitions
 
 - Keep the static logo in the app-font icon and the spinner and digits together in the monospaced OpenMono Nerd label to prevent layout jitter.

@@ -15,6 +15,8 @@ from collections import Counter
 from datetime import datetime
 from time import monotonic, time
 
+import rex_reviews as reviews
+
 ROOT = Path.home() / "Library/Caches/sketchybar-rex"
 SOCK = str(ROOT / "events.sock")
 TASKS = str(ROOT / "tasks.sock")
@@ -399,7 +401,8 @@ class Reconciler:
 
 
 class Island:
-    def __init__(self, cache=None):
+    def __init__(self, cache=None, recorder=None):
+        self.reviews = recorder
         self.cache = cache
         self.running = {}
         if cache:
@@ -484,6 +487,12 @@ class Island:
         elif block in self.fallback:
             r = self.fallback[block].copy()
         old = self.agents.get(block, {})
+        if self.reviews:
+            changed = not r or old.get("app") != r["app"] or old.get("owner") != r.get("owner")
+            if r and r["state"] in ACTIVE and (changed or old.get("state") not in ACTIVE):
+                self.reviews.start(block)
+            elif changed or r["state"] == "error":
+                self.reviews.clear(block)
         # Keep the last public excerpt across completion, never across turns.
         if (not r or old.get("app") != r["app"] or old.get("owner") != r.get("owner")
                 or (r["state"] in ACTIVE and old.get("state") not in ACTIVE)):
@@ -526,6 +535,8 @@ class Island:
             elapsed = max(0, int(time() - old["started"]))
             tick = monotonic()
             self.finished_at = {bid: t for bid, t in self.finished_at.items() if tick - t < DONE_SECONDS}
+            if self.reviews:
+                self.reviews.finish(block, old["app"], elapsed, r["since"])
             self.unread[block] = tick
             self.finished_at[block] = tick
             self.recent.insert(0, (block, old["app"], title, f"{elapsed // 60:02}:{elapsed % 60:02}"))
@@ -729,8 +740,12 @@ class Island:
             seconds = max(0, int(now - r["since"]))
             update = self.public_updates.get(bid)
             reply = update[1] if update else self.activity_text(bid, r)
-            yield [bid, status, r["app"], session, title, f"{seconds // 60:02}:{seconds % 60:02}",
+            row = [bid, status, r["app"], session, title, f"{seconds // 60:02}:{seconds % 60:02}",
                    reply[:800]]
+            if self.reviews and r["state"] in ("done", "idle"):
+                # Optional eighth field, leaving the original seven columns intact.
+                row.append(self.reviews.key(bid) or r["since"])
+            yield row
 
     def mouse(self, msg):
         sender, name, delta = msg
@@ -1063,7 +1078,7 @@ def preview(bid):
     if not row:
         print("任务已结束")
         return
-    _, status, app, session, title, duration, reply = map(printable, row)
+    _, status, app, session, title, duration, reply = map(printable, row[:7])
     print(f"{app}  ·  {session}\n{title}\n{status}  ·  {duration}\n\n{reply}", flush=True)
     try:
         path = json.loads(rex("block", "call", "pwd", "-s", bid, "-b", bid)).get("pwd") or ""
@@ -1084,7 +1099,7 @@ def overview_items(rows, width):
     # (minutes can exceed 59). A retained done record also ages into idle.
     visible = []
     for row in rows:
-        bid, status, app, session, title, duration, reply = map(printable, row)
+        bid, status, app, session, title, duration, reply = map(printable, row[:7])
         minutes, seconds = map(int, duration.split(":"))
         resting = status in ("空闲", "完成", "未查看")
         if resting and minutes >= OVERVIEW_IDLE_MINUTES:
@@ -1106,30 +1121,64 @@ def overview_items(rows, width):
 def overview():
     import shutil
     query = ""
+    selected = None
     while True:
-        rows = task_rows()
+        warning = ""
+        try:
+            live_rows = task_rows()
+        except (OSError, ValueError):
+            live_rows = []
+            warning = "  ·  监听器离线"
+        live = {row[0]: row for row in live_rows}
+        records = reviews.pending()
+        rows = reviews.combine(live_rows, records)
         width = max(32, shutil.get_terminal_size().columns - 7)
         items = overview_items(rows, width)
-        summary = f"Agent 概览  {len(items)}/{len(rows)}" if items else "暂无近期任务"
-        header = (f"{summary}  ·  隐藏空闲 ≥ {OVERVIEW_IDLE_MINUTES} 分钟"
-                  "\nCtrl-R 刷新    Enter 跳转    Esc 关闭    prefix+j 全部任务")
+        if selected:
+            # Keep the inspected task under the cursor when returning from a tool.
+            items.sort(key=lambda item: item.partition("\t")[0] != selected)
+        header = (f"Agent 概览  {len(items)}/{len(rows)}  ·  待验收 {len(records)}{warning}"
+                  "\nEnter 跳转    Ctrl-G Gitu    Ctrl-N Neovim    Ctrl-T 验证"
+                  "\nCtrl-X 确认验收    Ctrl-R 刷新    Esc 关闭    prefix+j 全部任务")
         result = subprocess.run([
             "fzf", "--read0", "--ansi", "--layout=reverse", "--no-sort", "--highlight-line",
             "--delimiter=\t", "--with-nth=2..", "--accept-nth=1", "--gap=1",
             "--header", header, "--prompt=搜索任务或消息 › ", "--query", query,
-            "--print-query", "--expect=ctrl-r", "--no-multi",
+            "--print-query", "--expect=ctrl-r,ctrl-g,ctrl-n,ctrl-t,ctrl-x", "--no-multi",
         ], input="\0".join(items), text=True, stdout=subprocess.PIPE)
         if result.returncode == 130:
             return None
         if result.returncode not in (0, 1):
             result.check_returncode()
         output = result.stdout.splitlines()
-        if len(output) >= 2 and output[1] == "ctrl-r":
-            query = output[0]
+        if len(output) < 2:
+            return None
+        query, shortcut = output[:2]
+        if shortcut == "ctrl-r":
+            selected = None
             continue
-        if len(output) == 3 and any(row[0] == output[2] for row in rows):
-            return output[2]
-        return None
+        if len(output) != 3 or not any(row[0] == output[2] for row in rows):
+            return None
+        selected = key = output[2]
+        record = records.get(key.removeprefix("review:")) if key.startswith("review:") else None
+        try:
+            if record and not shortcut and not warning:
+                # A new turn can start while the picker is open.
+                live = {row[0]: row for row in task_rows()}
+            if record and shortcut == "ctrl-x":
+                row = next(row for row in rows if row[0] == key)
+                print(printable("  ".join(row[2:5])))
+                print(printable(record["cwd"] or "目录未知"))
+            target = reviews.action(key, record, shortcut, rex, live)
+            if target:
+                return target
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print(printable(str(exc)))
+            input("按 Enter 返回概览…")
+        except KeyboardInterrupt:
+            continue
+        except EOFError:
+            return None
 
 
 def task_command(mode, arg):
@@ -1164,7 +1213,7 @@ def task_command(mode, arg):
         client.sendto(json.dumps(["tasks", mode, arg]).encode(), SOCK)
 
 
-def serve(pool):
+def serve(pool, review_pool):
     lock = (ROOT / "lock").open("w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1181,7 +1230,7 @@ def serve(pool):
     sel = selectors.DefaultSelector()
     sel.register(tasks, selectors.EVENT_READ)
     sel.register(control, selectors.EVENT_READ)
-    ui = Island(ROOT / "cursor-running.json")
+    ui = Island(ROOT / "cursor-running.json", reviews.Recorder(review_pool, rex))
     stream = None
     scans = Reconciler()
     retry = check_at = 0
@@ -1246,7 +1295,7 @@ def serve(pool):
                     stream.wait(timeout=2)
                     stream = None
                     last, phase = ui.last, ui.phase
-                    ui = Island(ROOT / "cursor-running.json")
+                    ui = Island(ROOT / "cursor-running.json", reviews.Recorder(review_pool, rex))
                     ui.last, ui.phase = last, phase
                     check_at = 0
                     retry = monotonic() + 5
@@ -1312,8 +1361,8 @@ def main():
         return
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     if sys.argv[1:] == ["listen"]:
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            serve(pool)
+        with ThreadPoolExecutor(max_workers=1) as pool, ThreadPoolExecutor(max_workers=3) as review_pool:
+            serve(pool, review_pool)
         return
     sender = os.getenv("SENDER", "forced")
     msg = [sender, os.getenv("NAME"), os.getenv("SCROLL_DELTA")]
