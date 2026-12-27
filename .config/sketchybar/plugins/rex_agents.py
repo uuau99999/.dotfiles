@@ -1139,7 +1139,7 @@ def overview():
             items.sort(key=lambda item: item.partition("\t")[0] != selected)
         header = (f"Agent 概览  {len(items)}/{len(rows)}  ·  待验收 {len(records)}{warning}"
                   "\nEnter 跳转    Ctrl-G Gitu    Ctrl-N Neovim    Ctrl-T 验证"
-                  "\nCtrl-V 变更    Ctrl-X 验收    Ctrl-R 刷新    Esc 关闭")
+                  "\nCtrl-V 验证与变更    Ctrl-X 验收    Ctrl-R 刷新    Esc 关闭")
         result = subprocess.run([
             "fzf", "--read0", "--ansi", "--layout=reverse", "--no-sort", "--highlight-line",
             "--delimiter=\t", "--with-nth=2..", "--accept-nth=1", "--gap=1",
@@ -1170,6 +1170,8 @@ def overview():
                 print(printable("  ".join(row[2:5])))
                 print(printable(record["cwd"] or "目录未知"))
             target = reviews.action(key, record, shortcut, rex, live)
+            if target is reviews.checks.OPENED:
+                return None
             if target:
                 return target
         except (OSError, ValueError, subprocess.SubprocessError) as exc:

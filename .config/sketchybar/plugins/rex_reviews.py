@@ -3,7 +3,6 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -11,6 +10,7 @@ from time import time
 from urllib.parse import unquote, urlsplit
 
 import rex_changes as changes
+import rex_checks as checks
 
 DIRECTORY = Path.home() / ".local/state/rex/reviews"
 
@@ -122,6 +122,9 @@ def combine(rows, records):
         snippet = reply or record["cwd"] or "目录未知"
         if stats:
             snippet = f"{stats}  ·  {snippet}"
+        verification = checks.summary(record.get("checks"))
+        if verification:
+            snippet = f"{verification}  ·  {snippet}"
         minutes, seconds = divmod(record["elapsed"], 60)
         review_rows.append(["review:" + key, status, record["app"], (row and row[3]) or label,
                             f"{stamp}  {title}", f"{minutes:02}:{seconds:02}", snippet])
@@ -132,17 +135,26 @@ def combine(rows, records):
 
 def action(key, record, shortcut, rex, live):
     bid = record["block"] if record else key
+    path = DIRECTORY / (key.removeprefix("review:") + ".json") if record else None
+    if record and shortcut in ("ctrl-t", "ctrl-v", "ctrl-x"):
+        # A worker can finish or another picker can accept while fzf is open.
+        if not path.is_file():
+            raise ValueError("此任务已验收，请刷新")
+        record = json.loads(path.read_text())
     if shortcut == "ctrl-v":
         if not record:
             raise ValueError("请选择待验收的任务")
+        print(checks.details(record.get("checks")))
         print(changes.details(record.get("git")))
         input("按 Enter 返回概览…")
         return
     if shortcut == "ctrl-x":
         if not record:
             raise ValueError("仅可确认待验收的任务")
+        if record.get("checks"):
+            print(checks.details(record["checks"]))
         if input("确认验收所选任务？输入 y 确认，回车取消 > ").strip().lower() == "y":
-            (DIRECTORY / (key.removeprefix("review:") + ".json")).unlink(missing_ok=True)
+            checks.accept(path)
         return
     if not shortcut:
         if record and bid in live and live[bid][2] == record["app"]:
@@ -156,15 +168,5 @@ def action(key, record, shortcut, rex, live):
     if not cwd or not Path(cwd).is_dir():
         raise ValueError("无法定位原工作目录，未执行操作")
     if shortcut == "ctrl-t":
-        if not cwd.isprintable():
-            raise ValueError("验证目录包含控制字符")
-        print("验证目录  " + cwd)
-        command = shlex.split(input("验证命令（不经 shell，留空取消）> "))
-        if not all(part.isprintable() for part in command):
-            raise ValueError("验证命令包含控制字符")
-        if not command or input(f"运行 {shlex.join(command)}？输入 y 确认 > ").strip().lower() != "y":
-            return
-        result = subprocess.run(command, cwd=cwd)
-        input(f"验证{'通过' if not result.returncode else '失败'}（退出码 {result.returncode}），按 Enter 返回…")
-    else:
-        subprocess.run([{"ctrl-g": "gitu", "ctrl-n": "nvim"}[shortcut]], cwd=cwd, check=True)
+        return checks.verify(cwd, record, path, rex)
+    subprocess.run([{"ctrl-g": "gitu", "ctrl-n": "nvim"}[shortcut]], cwd=cwd, check=True)

@@ -322,14 +322,29 @@ New checkout paths are ignored locally via Git's `info/exclude` when needed. The
 | --- | --- |
 | Enter | Jump to the matching live task |
 | Ctrl+G / Ctrl+N | Open Gitu / Neovim in the task directory and return to the overview on exit |
-| Ctrl+T | Enter a verification command, confirm with `y`, then see the output and exit code in the panel |
-| Ctrl+V | View the saved Git summary, start and end commits, and changed paths for a pending review |
+| Ctrl+T | Choose project checks or a custom command, then confirm with `y` to run in a Verify tab |
+| Ctrl+V | View the latest verification results and the saved Git comparison for a pending review |
 | Ctrl+X | Confirm the selected review with `y`. An empty answer cancels. This leaves the checkout and agent untouched |
 | Ctrl+R / Esc | Refresh with the current search / close |
 
 Commands run directly without shell expansion. Check the displayed directory before confirming. Verification does not automatically accept a review. If a pane is gone or has moved on to another turn, use the saved directory for inspection. An unavailable directory prevents local actions.
 
 The listener stores pending metadata under `~/.local/state/rex/reviews/` with one private file per turn. It saves the block ID, app, directory, timestamps, duration and optional Git summary. Git metadata includes the worktree path, branch, commit IDs, counts and up to 60 changed paths. Patches and file contents are never stored. Titles and replies stay in memory. Older turns may therefore show only their project, time and path. Accepting removes the selected file. The panel can still read pending reviews when the listener is offline. Use `prefix+j` for all live panes and `prefix+d` for unopened completions.
+
+**Project checks.** In `prefix+a`, select a pending review and press Ctrl+T. Enter selects all checks, a number selects one, `m` enters a custom command and `q` cancels. Review the directory and arguments, then type `y`. Checks run sequentially in a separate Verify tab that stays open for logs. A failed check does not skip later checks. Ctrl+C interrupts the batch. Reopen the overview or press Ctrl+R for progress. Ctrl+V shows the latest batch with per-check status, elapsed time and exit code. A rerun replaces this batch. The results describe the files at execution time, which may have changed since the agent finished. Use Ctrl+X separately to accept.
+
+The primary checkout at `~/.dotfiles` includes Rex tests and a Nix flake check by default. Other projects prompt for a custom command unless configured. To define presets, create the local file `~/.config/rex/worktree-checks.json` using absolute primary checkout paths and arrays of executable arguments. For example, replace the example path below with your own.
+
+```json
+{
+  "/Users/me/app": {
+    "Lint": ["pnpm", "run", "lint"],
+    "Tests": ["pnpm", "test"]
+  }
+}
+```
+
+Linked worktrees share the primary checkout's presets. Each preset runs at the selected worktree root. Custom commands run in the recorded task directory. An empty project object disables built-in presets. Only configure and run checks you trust. The launcher does not load repository-supplied presets. Review files store check labels, directory, timestamps, durations, status, exit codes and the active runner PID. Arguments and output stay out of the review file. A live agent with no pending review can run checks with terminal output only.
 
 **Review changes** reflect net changes in the worktree between background observations. The summary includes commits, staged and unstaged edits, and new untracked paths. It can include concurrent edits by other agents or people. Pre-existing dirty paths are compared by Git status and filesystem metadata. Unchanged ones are excluded and those touched again are flagged separately. Line totals exclude previously dirty paths, binary files and untracked files. Renames count as separate paths. If the listener discovers a running task during a scan, the summary covers only the observed interval. Branch or history changes, a late baseline or missing Git data can prevent a comparison. Ctrl+V reads the saved result even after the checkout closes. Ctrl+G shows the current checkout.
 

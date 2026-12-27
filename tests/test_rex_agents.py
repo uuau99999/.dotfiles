@@ -1,6 +1,7 @@
 """Run with python3 -B -m unittest discover -s tests."""
 from concurrent.futures import Future
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -315,6 +316,9 @@ class Reviews(unittest.TestCase):
         self.cwd = home / "app with spaces"
         self.cwd.mkdir()
         stack.enter_context(patch.object(rex.reviews, "DIRECTORY", home / "reviews"))
+        self.config = home / "worktree-checks.json"
+        stack.enter_context(patch.object(rex.reviews.checks, "CONFIG", self.config))
+        stack.enter_context(patch.dict(os.environ, REX_BLOCK=""))
         self.pool = stack.enter_context(rex.ThreadPoolExecutor(max_workers=2))
         self.cli = Mock(return_value=json.dumps({"foreground": {"cwd": str(self.cwd)}}))
         self.restart()
@@ -411,7 +415,8 @@ class Reviews(unittest.TestCase):
                 rex.reviews.action(key, record, shortcut, self.cli, {})
                 run.assert_called_with([tool], cwd=str(self.cwd), check=True)
             run.reset_mock()
-            with patch("builtins.print"), patch("builtins.input", side_effect=[
+            with patch.object(rex.reviews.checks, "project", return_value=(str(self.cwd), str(self.cwd))), \
+                    patch("builtins.print"), patch("builtins.input", side_effect=[
                     "test", "", "test 'a b' ';'", "y", ""]) as prompt:
                 rex.reviews.action(key, record, "ctrl-t", self.cli, {})
                 run.assert_not_called()
@@ -549,3 +554,112 @@ class Reviews(unittest.TestCase):
         result = self.end_review()["git"]
         self.assertIn("历史", result["warning"])
         self.assertNotIn("commits", result)
+
+    def test_project_checks_share_presets_and_target_only_selected_worktree(self):
+        self.repository()
+        checkout = self.cwd / ".worktrees/feat~verify"
+        self.git("worktree", "add", "-q", "-b", "feat/verify", str(checkout))
+        nested = checkout / "src"
+        nested.mkdir()
+        self.cli.return_value = json.dumps({"foreground": {"cwd": str(nested)}})
+        self.config.write_text(json.dumps({str(self.cwd): {
+            "Lint": [sys.executable, "-c", "raise SystemExit(7)"],
+            "Test": [sys.executable, "-c", "open('proof', 'w').write('private data')"],
+        }}))
+        key, record = self.finish()
+        with patch("builtins.print"), patch("builtins.input", side_effect=["", "y", ""]):
+            rex.reviews.action(key, record, "ctrl-t", self.cli, {})
+        self.assertTrue((checkout / "proof").exists())
+        self.assertFalse((self.cwd / "proof").exists())
+        self.restart()
+        current = rex.reviews.pending()[key[7:]]
+        batch = current["checks"]
+        self.assertEqual([item["code"] for item in batch["items"]], [7, 0])
+        self.assertEqual(batch["cwd"], str(checkout))
+        self.assertIn("验证失败 1/2", self.rows()[0][6])
+        self.assertIn("退出码 7", rex.reviews.checks.details(batch))
+        self.assertNotIn("private data", json.dumps(current))
+        with patch("builtins.print"), patch("builtins.input", side_effect=["2", "y", ""]):
+            rex.reviews.action(key, current, "ctrl-t", self.cli, {})
+        self.assertIn("验证通过 1/1", self.rows()[0][6])
+        self.assertEqual(len(rex.reviews.pending()), 1)
+
+    def test_checks_cancel_and_invalid_config(self):
+        key, record = self.finish()
+        checks = rex.reviews.checks
+        self.config.write_text(json.dumps({str(self.cwd): {"Test": ["touch", "should-not-exist"]}}))
+        with patch("builtins.print"), patch("builtins.input", side_effect=["q", "1", ""]):
+            for _ in range(2):
+                rex.reviews.action(key, record, "ctrl-t", self.cli, {})
+        self.assertNotIn("checks", rex.reviews.pending()[key[7:]])
+        self.assertFalse((self.cwd / "should-not-exist").exists())
+        for invalid in ([], {"bad": "pnpm test"}, {"bad": [""]}, {"bad\nname": ["run"]}):
+            self.config.write_text(json.dumps({str(self.cwd): invalid}))
+            with self.assertRaises(ValueError):
+                checks.presets(str(self.cwd))
+
+    def test_verify_race_does_not_restore_accepted_or_overwrite_newer_turn(self):
+        key, record = self.finish()
+        newer, _ = self.finish()
+        path = rex.reviews.DIRECTORY / (key[7:] + ".json")
+        checks = rex.reviews.checks
+        batch = dict(pid=os.getpid(), started=100, cwd=str(self.cwd), items=[dict(name="Test", state="运行中")])
+        checks.update(path, batch, first=True)
+        self.assertIn("验证中", checks.summary(batch))
+        with self.assertRaisesRegex(ValueError, "正在验证"):
+            checks.update(path, batch, first=True)
+        with patch("builtins.print"), patch("builtins.input", return_value="y"):
+            rex.reviews.action(key, record, "ctrl-x", self.cli, {})
+        checks.update(path, batch)
+        self.assertEqual(list(rex.reviews.pending()), [newer[7:]])
+        self.assertNotIn("checks", rex.reviews.pending()[newer[7:]])
+        with self.assertRaisesRegex(ValueError, "已验收"):
+            checks.update(path, batch, first=True)
+
+    def test_cancelled_check_is_not_a_pass(self):
+        checks = rex.reviews.checks
+        with patch("builtins.print"), patch.object(subprocess, "run", side_effect=KeyboardInterrupt):
+            batch = checks.run(str(self.cwd), [("Test", ["test"])], None)
+        self.assertNotIn("pid", batch)
+        self.assertIn("验证中断", checks.summary(batch))
+
+    def test_rex_window_gets_only_local_handoff_address(self):
+        checks = rex.reviews.checks
+        items = [["Test", ["tool", "private argument"]]]
+        with patch.object(checks.socket, "socket") as factory:
+            server = factory.return_value.__enter__.return_value
+            worker = server.accept.return_value[0].__enter__.return_value
+            status = checks.launch(str(self.cwd), items, None, self.cli, "block:origin")
+            self.assertIs(status, checks.OPENED)
+            args = self.cli.call_args.args
+            self.assertEqual(args[:5], ("window", "new", "-s", "block:origin", "Verify"))
+            self.assertIn("--shell=none", args)
+            self.assertNotIn("private argument", str(args))
+            self.assertEqual(args[-1], server.bind.call_args.args[0])
+            payload = json.loads(worker.sendall.call_args.args[0])
+            self.assertEqual(payload[:3], [str(self.cwd), items, None])
+
+    def test_dotfiles_defaults_and_empty_override(self):
+        checks = rex.reviews.checks
+        primary = str(Path.home() / ".dotfiles")
+        self.assertEqual([name for name, _ in checks.presets(primary)], ["Rex tests", "Nix flake"])
+        self.config.write_text(json.dumps({primary: {}}))
+        self.assertEqual(checks.presets(primary), [])
+
+    def test_stale_result_reloaded_from_disk_for_details(self):
+        key, record = self.finish()
+        path = rex.reviews.DIRECTORY / (key[7:] + ".json")
+        with patch("builtins.print"), patch("builtins.input", return_value=""):
+            rex.reviews.checks.run(str(self.cwd), [("Tests", [sys.executable, "-c", "pass"])], path)
+        with patch("builtins.print") as output, patch("builtins.input", return_value=""):
+            rex.reviews.action(key, record, "ctrl-v", self.cli, {})
+            self.assertIn("Tests  通过", output.call_args_list[0].args[0])
+
+    def test_dead_worker_and_missing_executable(self):
+        checks = rex.reviews.checks
+        with patch("builtins.print"):
+            batch = checks.run(str(self.cwd), [("Lint", [str(self.cwd / "missing")])], None)
+        self.assertEqual(batch["items"][0]["code"], 127)
+        batch.update(pid=42, items=[dict(name="Test", state="运行中")])
+        with patch("os.kill", side_effect=ProcessLookupError):
+            self.assertIn("验证中断", checks.summary(batch))
