@@ -266,6 +266,7 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `prefix + ]` | Paste the clipboard into the focused pane |
 | `prefix + 1..9` | Go to tab |
 | `prefix + l` | Toggle to the other of the two most recently used sessions |
+| `prefix + b` | Launch or resume a local agent in the current directory |
 | `prefix + a` | Search live agents, inspect worktrees and accept pending reviews |
 | `prefix + shift+a` | Cycle backwards through all agent panes, including idle panes |
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
@@ -282,7 +283,19 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `M-Up` / `M-Down` | Focus pane up / down |
 | `alt+j` / `alt+k` | Next / previous tab |
 
-**Worktree manager.** Press `Ctrl+q`, then `w`, or run **Git: Manage Worktrees** in the Rex palette. Each invocation opens a fresh fzf panel for the current repository. The current checkout (●) and other worktrees appear first, followed by local and remote-tracking branches. Fetch separately to update remote refs. Rows show Git changes, ahead/behind counts when available and Rex agents matched by their foreground directory. Git actions remain available if the SketchyBar listener is offline.
+**Agent launcher.** Press `Ctrl+q`, then `b` in a terminal or run `ai`. The picker shows the working directory and checks the PATH for Claude Code, Codex, Cursor Agent, Grok Build and OpenCode on each launch. Use `prefix+w` first to choose an isolated worktree. Enter opens a new tab, Ctrl+S splits the original terminal to the right, and Ctrl+R starts the client's native resume flow in a tab. Grok may resume the latest session directly. OpenCode only supports new launches here. Esc cancels. The launcher supplies no prompt or permission overrides.
+
+Home Manager installs `~/.local/bin/ai`. Install each desired client separately. Outside Rex, `ai` starts the selected client in the current shell and splits are unavailable.
+
+```bash
+ai codex
+ai claude --split
+ai cursor --resume
+ai new --grok
+ai opencode
+```
+
+**Worktree manager.** Press `Ctrl+q`, then `w`, or run **Git: Manage Worktrees** in the Rex palette. Each invocation opens a fresh fzf panel for the current repository. The current checkout (●) and other worktrees appear first, followed by local and remote-tracking branches. Fetch separately to update remote refs. Search or select a branch immediately while Git and agent details load in the background. The same panel fills in changes, ahead/behind counts and Rex agents matched by their foreground directory, keeping the query and selection. Ctrl+R reads a fresh branch list. Git actions remain available if the SketchyBar listener is offline.
 
 | Key | Action |
 | --- | --- |
@@ -310,12 +323,15 @@ New checkout paths are ignored locally via Git's `info/exclude` when needed. The
 | Enter | Jump to the matching live task |
 | Ctrl+G / Ctrl+N | Open Gitu / Neovim in the task directory and return to the overview on exit |
 | Ctrl+T | Enter a verification command, confirm with `y`, then see the output and exit code in the panel |
+| Ctrl+V | View the saved Git summary, start and end commits, and changed paths for a pending review |
 | Ctrl+X | Confirm the selected review with `y`. An empty answer cancels. This leaves the checkout and agent untouched |
 | Ctrl+R / Esc | Refresh with the current search / close |
 
 Commands run directly without shell expansion. Check the displayed directory before confirming. Verification does not automatically accept a review. If a pane is gone or has moved on to another turn, use the saved directory for inspection. An unavailable directory prevents local actions.
 
-The listener stores pending metadata under `~/.local/state/rex/reviews/` with one private file per turn. Only the block ID, app, directory, timestamps and duration are saved. Titles and replies stay in memory. Older turns may therefore show only their project, time and path. Accepting removes the selected file. The panel can still read pending reviews when the listener is offline. Use `prefix+j` for all live panes and `prefix+d` for unopened completions.
+The listener stores pending metadata under `~/.local/state/rex/reviews/` with one private file per turn. It saves the block ID, app, directory, timestamps, duration and optional Git summary. Git metadata includes the worktree path, branch, commit IDs, counts and up to 60 changed paths. Patches and file contents are never stored. Titles and replies stay in memory. Older turns may therefore show only their project, time and path. Accepting removes the selected file. The panel can still read pending reviews when the listener is offline. Use `prefix+j` for all live panes and `prefix+d` for unopened completions.
+
+**Review changes** reflect net changes in the worktree between background observations. The summary includes commits, staged and unstaged edits, and new untracked paths. It can include concurrent edits by other agents or people. Pre-existing dirty paths are compared by Git status and filesystem metadata. Unchanged ones are excluded and those touched again are flagged separately. Line totals exclude previously dirty paths, binary files and untracked files. Renames count as separate paths. If the listener discovers a running task during a scan, the summary covers only the observed interval. Branch or history changes, a late baseline or missing Git data can prevent a comparison. Ctrl+V reads the saved result even after the checkout closes. Ctrl+G shows the current checkout.
 
 Both `prefix+a` and `prefix+j` start a fresh floating terminal and read the current task list on every invocation. Enter or Esc ends the picker process. The full task picker (`prefix+j`) preview shows the available public update, time in the current state, and Git branch and change count when the terminal reports a local repository. Enter focuses the selected pane. Esc leaves the queue unchanged.
 

@@ -26,7 +26,7 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
   `prefix+f` uses `tmux-sessionizer --rex-sessions` to pick an existing session by ID with fzf.
   `prefix+p` runs `tmux-sessionizer --rex` for Git repositories.
   Resolve the Rex executable before launching fzf and pass its quoted path to the preview shell, which can reset PATH.
-  Always launch a new floating layer and shell for `prefix+f/p/a/j/w`.
+  Always launch a new floating layer and shell for `prefix+f/p/a/j/w/b`.
   Never park or wake pickers.
   Close legacy minimized layers only in the active window with a matching idle marker.
   Start fzf concurrently with the live session or repository listing.
@@ -41,10 +41,16 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
 - `pick_git_session` remains in `init.lua` unbound, for rollback to Rex's native palette.
 - Switching the visible session from the script requires Remote Control in Rex Settings > General.
 
+## Agent launcher
+
+- `prefix+b` opens a fresh `agent-launcher` via `tmux-sessionizer --rex-launch` in the invoking terminal directory. Pass the focused block ID before creating the layer. Target that block for Ctrl-S splits and its session for new tabs.
+- Deploy `.config/rex/ai` as `~/.local/bin/ai`. Enter opens a tab. Ctrl-R delegates resume to supported clients. Use fixed client arguments and preserve the client's permissions. Outside Rex the CLI replaces itself with the client. Never run a real agent for a launcher test. Use `tests/test_rex_launch.py` and isolated stub executables.
+
 ## Worktrees
 
 - `prefix+w` runs `open_branch_worktree` from the invoking terminal's reported cwd (foreground cwd fallback).
   Use a fresh `worktree-manager` layer and `tmux-sessionizer --rex-worktrees`. Reserve stdout for the session ID and label so the shared switcher updates history on success.
+  Render the branch list before running status checks. Use a single fzf load event with reload-sync, tracking and fixed row order. The private temporary input contains only paths and refs for this invocation. Never reuse it across opens or Ctrl-R. Revalidate the selected checkout before acting.
   Put existing worktrees first. Resolve listener task IDs to live Rex foreground directories and prefer the deepest matching checkout. Keep Git usable without the listener.
   Enter opens, Ctrl-N branches from the selected ref, Ctrl-G runs Gitu, Ctrl-R refreshes with the query intact. Ctrl-I (Tab) previews the target and argv from user input or `~/.config/rex/worktree-init.json`. Require confirmation before running in a separate Init window.
   Ctrl-D requires the exact branch name. Recheck checkout identity, cached sessions, live Rex terminal directories, ignored and untracked files, Git changes and remote reachability. Fail closed on unknown state. Protect primary, current, detached and locked checkouts. Keep branches and sessions intact.
@@ -64,6 +70,7 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
   Use two-line fzf records with full hidden block IDs.
   Hide ordinary idle and completed rows after 30 minutes only in this view. Keep pending reviews until explicit Ctrl-X confirmation. Reading and accepting are independent.
   Ctrl-G and Ctrl-N open Gitu and Neovim in the recorded directory. Ctrl-T prompts for argv and confirmation before running a check. Return to the overview and preserve the query after tools exit.
+  Ctrl-V displays the saved worktree comparison for a pending review, even offline. Keep the latest public message alongside the compact Git summary.
   Use a hidden review key for pending rows. Match the exact live turn before jumping. Never fall back to the picker directory.
   Ctrl-R refreshes without losing the query.
   Keep public hook excerpts in memory through completion, clearing them on new work, removal or owner change.

@@ -349,6 +349,14 @@ local function picker_idle_path(block_id)
   return home .. "/.cache/rex-picker/" .. name .. ".idle"
 end
 
+local function focused_block(view)
+  for _, window in ipairs(view.windows or {}) do
+    if window.window_id == view.active_window_id then
+      return window.focused_block_id
+    end
+  end
+end
+
 -- Each invocation starts a fresh picker. Only old configurations left idle layers.
 local function open_shell_picker(ctx, label, mode, cwd)
   local view = rex.session.view{}
@@ -371,6 +379,11 @@ local function open_shell_picker(ctx, label, mode, cwd)
     home .. "/.config/tmux/tmux-sessionizer",
     mode,
   }
+  if mode == "--rex-launch" then
+    local block = focused_block(view)
+    if not block or block == "" then error("No source terminal", 0) end
+    command[#command + 1] = block
+  end
   if session_id and session_id ~= "" then
     command[#command + 1] = "--session-id"
     command[#command + 1] = session_id
@@ -397,18 +410,32 @@ local function open_shell_picker(ctx, label, mode, cwd)
   end
 end
 
+local function terminal_directory()
+  local cwd = current_pwd()
+  if not cwd or cwd == "" then
+    local process = rex.block.call("com.superlogical.terminal", "process", {})
+    cwd = process and process.foreground and process.foreground.cwd
+  end
+  if not cwd or cwd:sub(1, 1) ~= "/" then error("No local terminal directory", 0) end
+  return cwd
+end
+
+rex.action{
+  name = "launch_agent",
+  title = "Agent: Launch in Current Directory",
+  category = "Agent",
+  run = function(ctx)
+    open_shell_picker(ctx, "agent-launcher", "--rex-launch", terminal_directory())
+  end,
+}
+rex.bind("ctrl+q>b", "launch_agent")
+
 rex.action{
   name = "open_branch_worktree",
   title = "Git: Manage Worktrees",
   category = "Git",
   run = function(ctx)
-    local cwd = current_pwd()
-    if not cwd or cwd == "" then
-      local process = rex.block.call("com.superlogical.terminal", "process", {})
-      cwd = process and process.foreground and process.foreground.cwd
-    end
-    if not cwd or cwd:sub(1, 1) ~= "/" then error("No local terminal directory", 0) end
-    open_shell_picker(ctx, "worktree-manager", "--rex-worktrees", cwd)
+    open_shell_picker(ctx, "worktree-manager", "--rex-worktrees", terminal_directory())
   end,
 }
 rex.bind("ctrl+q>w", "open_branch_worktree")
@@ -442,13 +469,7 @@ local function bind_agent_jump(key, mode)
     category = "Agent",
     run = function()
       local view = rex.session.view{}
-      local current = ""
-      for _, window in ipairs(view.windows or {}) do
-        if window.window_id == view.active_window_id then
-          current = window.focused_block_id or ""
-          break
-        end
-      end
+      local current = focused_block(view) or ""
       -- Only enqueue the jump here. Calling Rex back during rex.exec can deadlock.
       local r = rex.exec({ "/usr/bin/python3", home .. "/.config/sketchybar/plugins/rex_agents.py",
         "tasks", mode, current }, { timeout = 3 })

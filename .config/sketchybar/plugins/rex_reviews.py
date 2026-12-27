@@ -10,6 +10,8 @@ import tempfile
 from time import time
 from urllib.parse import unquote, urlsplit
 
+import rex_changes as changes
+
 DIRECTORY = Path.home() / ".local/state/rex/reviews"
 
 
@@ -30,10 +32,19 @@ def working_directory(rex, bid):
     return ""
 
 
-def save(block, app, finished, elapsed, status_time, directory):
+def observe(rex, block, partial):
+    cwd = working_directory(rex, block)
+    return cwd, changes.baseline(cwd, partial)
+
+
+def save(block, app, finished, elapsed, status_time, observation):
     # Only these fields may cross the disk boundary. Never serialize a hook or a task row.
+    cwd, start = observation.result()
     record = dict(block=block, app=app, finished=finished, elapsed=elapsed, status_time=status_time,
-                  cwd=directory.result())
+                  cwd=cwd)
+    summary = changes.summarize(start, finished)
+    if summary:
+        record["git"] = summary
     try:
         DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(mode="w", dir=DIRECTORY, delete=False) as stream:
@@ -52,20 +63,20 @@ class Recorder:
     def __init__(self, pool, rex):
         self.pool = pool
         self.rex = rex
-        self.directories = {}
+        self.observations = {}
         self.completed = {}
 
     def clear(self, block):
-        self.directories.pop(block, None)
+        self.observations.pop(block, None)
         self.completed.pop(block, None)
 
-    def start(self, block):
+    def start(self, block, partial=False):
         self.clear(block)
-        self.directories[block] = self.pool.submit(working_directory, self.rex, block)
+        self.observations[block] = self.pool.submit(observe, self.rex, block, partial)
 
     def finish(self, block, app, elapsed, status_time):
-        directory = self.directories.pop(block)
-        self.completed[block] = self.pool.submit(save, block, app, time(), elapsed, status_time, directory)
+        observation = self.observations.pop(block)
+        self.completed[block] = self.pool.submit(save, block, app, time(), elapsed, status_time, observation)
 
     def key(self, block):
         future = self.completed.get(block)
@@ -107,10 +118,13 @@ def combine(rows, records):
         stamp = datetime.fromtimestamp(record["finished"]).strftime("%m-%d %H:%M:%S")
         title = row[4] if row else "已完成"
         reply = row[6] if row else ""
+        stats = changes.summary(record.get("git"))
+        snippet = reply or record["cwd"] or "目录未知"
+        if stats:
+            snippet = f"{stats}  ·  {snippet}"
         minutes, seconds = divmod(record["elapsed"], 60)
         review_rows.append(["review:" + key, status, record["app"], (row and row[3]) or label,
-                            f"{stamp}  {title}", f"{minutes:02}:{seconds:02}",
-                            reply or record["cwd"] or "目录未知"])
+                            f"{stamp}  {title}", f"{minutes:02}:{seconds:02}", snippet])
     active = [row for row in live if row[1] not in ("完成", "空闲", "未查看")]
     resting = [row for row in live if row[1] in ("完成", "空闲", "未查看")]
     return active + review_rows + resting
@@ -118,6 +132,12 @@ def combine(rows, records):
 
 def action(key, record, shortcut, rex, live):
     bid = record["block"] if record else key
+    if shortcut == "ctrl-v":
+        if not record:
+            raise ValueError("请选择待验收的任务")
+        print(changes.details(record.get("git")))
+        input("按 Enter 返回概览…")
+        return
     if shortcut == "ctrl-x":
         if not record:
             raise ValueError("仅可确认待验收的任务")

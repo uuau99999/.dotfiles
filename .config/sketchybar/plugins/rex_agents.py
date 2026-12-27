@@ -480,7 +480,7 @@ class Island:
                 record.update(state="working", session=saved[1], since=saved[2])
             self.fallback[block] = record
 
-    def refresh(self, block):
+    def refresh(self, block, from_scan=False):
         r = agent(self.records.get(block, {}).values())
         if r:
             self.fallback.pop(block, None)
@@ -490,7 +490,7 @@ class Island:
         if self.reviews:
             changed = not r or old.get("app") != r["app"] or old.get("owner") != r.get("owner")
             if r and r["state"] in ACTIVE and (changed or old.get("state") not in ACTIVE):
-                self.reviews.start(block)
+                self.reviews.start(block, partial=from_scan)
             elif changed or r["state"] == "error":
                 self.reviews.clear(block)
         # Keep the last public excerpt across completion, never across turns.
@@ -593,7 +593,7 @@ class Island:
             self.records[bid] = data["records"]
             if "process" in data:
                 self.process(bid, data["process"])
-            self.refresh(bid)
+            self.refresh(bid, from_scan=True)
             record = self.fallback.get(bid, {})
             if (record.get("app") == "Cursor" and record["state"] == "working"
                     and cursor_turn_ended(record["session"], self.agents[bid]["since"])):
@@ -1139,12 +1139,12 @@ def overview():
             items.sort(key=lambda item: item.partition("\t")[0] != selected)
         header = (f"Agent 概览  {len(items)}/{len(rows)}  ·  待验收 {len(records)}{warning}"
                   "\nEnter 跳转    Ctrl-G Gitu    Ctrl-N Neovim    Ctrl-T 验证"
-                  "\nCtrl-X 确认验收    Ctrl-R 刷新    Esc 关闭    prefix+j 全部任务")
+                  "\nCtrl-V 变更    Ctrl-X 验收    Ctrl-R 刷新    Esc 关闭")
         result = subprocess.run([
             "fzf", "--read0", "--ansi", "--layout=reverse", "--no-sort", "--highlight-line",
             "--delimiter=\t", "--with-nth=2..", "--accept-nth=1", "--gap=1",
             "--header", header, "--prompt=搜索任务或消息 › ", "--query", query,
-            "--print-query", "--expect=ctrl-r,ctrl-g,ctrl-n,ctrl-t,ctrl-x", "--no-multi",
+            "--print-query", "--expect=ctrl-r,ctrl-g,ctrl-n,ctrl-t,ctrl-v,ctrl-x", "--no-multi",
         ], input="\0".join(items), text=True, stdout=subprocess.PIPE)
         if result.returncode == 130:
             return None

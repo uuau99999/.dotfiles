@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Open a local agent in the invoking directory without changing client permissions."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+# The executable and native resume arguments are deliberately fixed.
+CLIENTS = {
+    "claude": ("Claude Code", "claude", "--resume"),
+    "codex": ("Codex", "codex", "resume"),
+    "cursor": ("Cursor Agent", "cursor-agent", "--resume"),
+    "grok": ("Grok Build", "grok", "--resume"),
+    "opencode": ("OpenCode", "opencode", None),
+}
+
+
+def pick(cwd, in_rex):
+    rows = []
+    for key, (name, exe, resume) in CLIENTS.items():
+        hint = ("可恢复" if resume else "仅新建") if shutil.which(exe) else "未安装"
+        rows.append(f"{key}\t{name:<18} {hint}")
+    directory = "".join(c if c.isprintable() else " " for c in str(cwd))
+    actions = "Enter 新标签    Ctrl-S 右分屏" if in_rex else "Enter 当前终端"
+    result = subprocess.run([
+        "fzf", "--layout=reverse", "--no-sort", "--no-multi", "--delimiter=\t",
+        "--with-nth=2..", "--expect=ctrl-s,ctrl-r", "--prompt=启动 Agent › ",
+        "--header", directory + "\n" + actions + "    Ctrl-R 恢复    Esc 取消",
+    ], input="\n".join(rows), text=True, stdout=subprocess.PIPE)
+    if result.returncode in (1, 130):
+        return None
+    result.check_returncode()
+    action, row = result.stdout.split("\n", 1)
+    key = row.partition("\t")[0]
+    if key not in CLIENTS:
+        return None
+    return key, action == "ctrl-s", action == "ctrl-r"
+
+
+def launch(key, cwd, origin, split, resume):
+    name, exe, flag = CLIENTS[key]
+    path = shutil.which(exe)
+    if not path:
+        raise ValueError(f"找不到 {exe}，请检查安装和 PATH")
+    if resume and not flag:
+        raise ValueError(f"{name} 暂未配置恢复入口")
+    command = [os.path.abspath(path)] + ([flag] if resume else [])
+    if not origin:
+        if split:
+            raise ValueError("右分屏需要在 Rex 终端内使用")
+        os.execv(command[0], command)
+    # Target the original pane, never the temporary picker. A full block ID
+    # selects its owning session even when the user changes tabs during launch.
+    placement = ["split", "-b", origin, "--split=right"] if split else ["window", "new"]
+    subprocess.run(["rex", "--autostart=false", *placement, "-s", origin, "--cwd", str(cwd),
+                    "--", *command], stdout=subprocess.DEVNULL, check=True)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("client", nargs="?", choices=["new", *CLIENTS])
+    clients = parser.add_mutually_exclusive_group()
+    for key in CLIENTS:
+        clients.add_argument("--" + key, dest="selected", action="store_const", const=key,
+                             help=argparse.SUPPRESS)
+    parser.add_argument("--resume", action="store_true", help="Use the native resume command")
+    parser.add_argument("--split", action="store_true", help="Split the original Rex pane to the right")
+    parser.add_argument("--origin", default=os.getenv("REX_BLOCK"), help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.client == "new":
+        args.client = args.selected
+    elif args.selected:
+        parser.error("Use ai new --" + args.selected)
+    cwd = Path.cwd()
+    if args.client:
+        launch(args.client, cwd, args.origin, args.split, args.resume)
+        return
+    while True:
+        selection = pick(cwd, bool(args.origin))
+        if not selection:
+            return
+        key, split, resume = selection
+        try:
+            launch(key, cwd, args.origin, split or args.split, resume or args.resume)
+            return
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(exc, file=sys.stderr)
+            input("按 Enter 返回启动器…")
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (KeyboardInterrupt, EOFError):
+        pass
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit(str(exc))

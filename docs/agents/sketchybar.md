@@ -84,7 +84,9 @@ Applies to `.config/sketchybar/`, `nix/apps/sketchybar.nix` and the Rex listener
 ## Pending reviews
 
 - `plugins/rex_reviews.py` keeps a separate queue from unread and recent completions. Capture the local working directory asynchronously on entry to working or blocked. Save one private file per observed transition to done or idle from the same owner, using atomic rename under `~/.local/state/rex/reviews/`.
-- Persist only block ID, app, directory, completion time, duration and status timestamp. Keep titles, public replies, commands and output out of storage. Clear live associations on owner change, new work or removal without deleting earlier reviews.
+- Persist only block ID, app, directory, completion time, duration, status timestamp and optional Git metadata. Keep titles, public replies, commands and output out of storage. Clear live associations on owner change, new work or removal without deleting earlier reviews.
+- `plugins/rex_changes.py` samples HEAD, branch, status and dirty path metadata in the review worker. Keep the baseline in memory. Persist only worktree path, branch names, commit IDs, counts, comparison flags and up to 60 relative paths with change labels. Never store file contents, patches or commit messages.
+- Compare net worktree changes against the initial HEAD. Never attribute concurrent edits to a specific agent. Exclude pre-existing dirty paths from line totals, flag observations starting mid-turn, and degrade to a review without totals on errors. Ctrl-V renders saved data without calling Git.
 - Preserve the first seven fields on `tasks.sock`. The optional eighth field identifies a saved turn or its native status timestamp for restart matching. Never attach a newer reply to an older review by block ID alone.
 - Only explicit acceptance removes a file. Keep the queue accessible from `prefix+a` if the listener is offline. Use temporary directories for review tests.
 

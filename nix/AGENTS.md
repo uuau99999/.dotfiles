@@ -98,7 +98,7 @@ cd ~/.dotfiles && stow .
 | Claude Code | `nix/apps/claude-code.nix` → `~/.claude/CLAUDE.md` + hooks; `settings.json` is not a `home.file` |
 | Codex hook scripts | `nix/apps/codex.nix` → `~/.codex/hooks/*.py`; `hooks.json` is not a `home.file` |
 | herdr | `nix/apps/herdr.nix` → `.config/herdr/` (GitHub plugins stay in `~/.config/herdr/plugins/`, not HM) |
-| Rex | `nix/apps/rex.nix` → `.config/rex/init.lua`, `title-rule.md` and executable `~/.local/bin/rex-title` and `~/.local/bin/rex-worktree` |
+| Rex | `nix/apps/rex.nix` → `.config/rex/init.lua`, `title-rule.md` and executables `~/.local/bin/ai`, `~/.local/bin/rex-title` and `~/.local/bin/rex-worktree` |
 | sesh | `nix/apps/sesh.nix` → `.config/sesh/` |
 | Hammerspoon | `nix/apps/hammerspoon.nix` → `.hammerspoon/` |
 | Spaceman | Homebrew cask `anomaly-spaceman` in `darwin.nix`; `nix/apps/spaceman.nix` seeds writable `~/Library/Application Support/Spaceman/config.toml` from `.config/spaceman/config.toml` |

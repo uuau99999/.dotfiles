@@ -1,4 +1,5 @@
 """Integration tests against temporary Git repositories, without a live Rex app."""
+import json
 import os
 import runpy
 from unittest.mock import patch, MagicMock
@@ -139,17 +140,54 @@ class WorktreeTests(unittest.TestCase):
         target = Path(self.run_helper("refs/heads/feature/foo").split("\t")[0])
         self.git("branch", "aaa")
         (target / "change").touch()
+        real_run = subprocess.run
+        snapshots = []
+
+        def simulate_fzf(argv, **kwargs):
+            if argv[0] != "fzf":
+                return real_run(argv, **kwargs)
+            self.assertIn("--track", argv)
+            self.assertIn("reload-sync", argv[argv.index("--bind") + 1])
+            self.assertIn("feature/foo", kwargs["input"])
+            self.assertNotIn("Codex", kwargs["input"])
+            self.assertNotIn("个变更", kwargs["input"])
+            snapshot = Path(kwargs["env"]["WT_INPUT"])
+            snapshots.append(snapshot)
+            self.assertEqual(snapshot.stat().st_mode & 0o777, 0o600)
+            self.git("branch", "aa-new")
+            rows = self.w["status_rows"](snapshot)
+            self.assertNotIn("aa-new", "\n".join(rows))
+            self.assertEqual(len(rows), len(kwargs["input"].splitlines()))
+            return rows[1:]
+
         client = MagicMock()
-        with patch("socket.socket", return_value=client), patch("json.load", return_value=[
-                ["block:1", "运行中", "Codex", "", "", "", "secret-message"]]), patch.dict(
-                    self.w, block_dir=lambda bid: target / "src"):
-            keys, rows, warning = self.w["choices"](target, *self.w["branches"](target))
-        self.assertFalse(warning)
+        task = ["block:1", "运行中", "Codex", "", "", "", "secret-message", 123.0]
+        with patch("socket.socket", return_value=client), patch("json.load", return_value=[task]), \
+                patch.dict(self.w, block_dir=lambda bid: target / "src"), \
+                patch("subprocess.run", side_effect=simulate_fzf):
+            keys, rows = self.w["pick_branch"](target, *self.w["branches"](target), "")
+        self.assertFalse(snapshots[0].exists())
         self.assertEqual(keys[:2], ["refs/heads/feature/foo", "refs/heads/main"])
         self.assertIn("1 个变更", rows[0])
         self.assertIn("Codex 运行中", rows[0])
         self.assertNotIn("secret-message", rows[0])
         self.assertNotIn("Codex", rows[1])
+
+    def test_status_worker_timeout_and_listener_offline_keep_rows(self):
+        root, paths, refs = self.w["branches"](self.root)
+        snapshot = self.home / "input with spaces"
+        snapshot.write_text(json.dumps([root, root, paths, list(refs)], default=str))
+        timeout = subprocess.TimeoutExpired("git", 3)
+        with patch.dict(self.w, git=MagicMock(side_effect=timeout)), \
+                patch("socket.socket", side_effect=ConnectionRefusedError):
+            rows = self.w["status_rows"](snapshot)
+        self.assertIn("Agent 状态不可用", rows[0])
+        self.assertIn("Git 状态未知", "\n".join(rows))
+        self.assertEqual([row.split("\t")[0] for row in rows[1:]], ["0", "1"])
+        result = subprocess.run([HELPER, "--status", snapshot], env=self.env, text=True,
+                                capture_output=True, check=True)
+        self.assertIn("干净", result.stdout)
+        self.assertIn("feature/foo", result.stdout)
 
     def test_cleanup_requires_clean_published_idle_checkout(self):
         ref = "refs/heads/feature/foo"

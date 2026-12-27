@@ -19,7 +19,7 @@ Codex, Cursor, Claude and Grok should read only the linked guides relevant to th
 | Task or path | Guide |
 |---|---|
 | Install, rebuild, packages, defaults, platform split, `nix/**` | [Nix](nix/AGENTS.md) and the affected app below |
-| Rex keys, titles, worktrees, `tests/test_rex_worktree.py` | [Rex](.config/rex/AGENTS.md) |
+| Rex keys, titles, worktrees, agent launcher, `tests/test_rex_worktree.py`, `tests/test_rex_launch.py` | [Rex](.config/rex/AGENTS.md) |
 | tmux and its helpers | [tmux](.config/tmux/AGENTS.md) and [Rex](.config/rex/AGENTS.md) for shared pickers |
 | Status bar, media, workspace indicators, agent hooks, `tests/test_rex_agents.py` | [SketchyBar](docs/agents/sketchybar.md) and [Rex](.config/rex/AGENTS.md) for navigation |
 | Hammerspoon, Spaceman, window routing | [Desktop](docs/agents/desktop.md) |

@@ -13,6 +13,11 @@
     executable = true;
   };
 
+  home.file.".local/bin/ai" = {
+    source = ../../.config/rex/ai;
+    executable = true;
+  };
+
   home.file.".local/bin/rex-worktree" = {
     source = ../../.config/rex/rex-worktree;
     executable = true;

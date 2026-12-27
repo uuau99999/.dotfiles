@@ -14,6 +14,12 @@ source_session_arg=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --rex-launch)
+      rex_mode=1
+      task_mode=launch
+      origin_block="${2:?missing Rex block ID}"
+      shift 2
+      ;;
     --rex-worktrees)
       rex_mode=1
       task_mode=worktrees
@@ -198,6 +204,12 @@ if [[ "$rex_mode" -eq 1 ]]; then
   }
 
   setup_rex_path
+
+  if [[ "$task_mode" == launch ]]; then
+    python3 "$HOME/.local/bin/ai" --origin "$origin_block" ||
+      pause_and_fail "Agent 启动失败，请检查 Rex、fzf 和客户端安装。"
+    exit 0
+  fi
 
   # Rex key bindings already know the source session. Only CLI callers need whoami.
   source_id="$source_session_arg"

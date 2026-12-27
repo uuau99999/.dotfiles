@@ -434,3 +434,118 @@ class Reviews(unittest.TestCase):
             self.assertIsNone(rex.overview())
         self.assertIn("app", run.call_args.args[0])
         self.assertFalse(rex.reviews.pending())
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", self.cwd, "-c", "user.name=Test",
+                                        "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
+                                        "-c", "core.hooksPath=/dev/null", *args], text=True).strip()
+
+    def repository(self):
+        self.git("init", "-q", "-b", "main")
+        for name in ("existing", "clean", "staged", "edited"):
+            (self.cwd / name).write_text("start\n")
+        (self.cwd / ".gitignore").write_text(".env\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "base")
+
+    def begin_review(self):
+        self.state("working")
+        return self.ui.reviews.observations["block:1"].result(timeout=5)[1]
+
+    def end_review(self):
+        self.state("done")
+        key = self.ui.reviews.completed["block:1"].result(timeout=5)
+        return rex.reviews.pending()[key]
+
+    def test_commit_staged_unstaged_and_untracked_changes(self):
+        self.repository()
+        (self.cwd / "existing").write_text("prior\n")
+        (self.cwd / "prior untracked").touch()
+        (self.cwd / ".env").write_text("hidden\n")
+        self.begin_review()
+        (self.cwd / "clean").write_text("committed\n")
+        self.git("add", "clean")
+        self.git("commit", "-qm", "during task")
+        (self.cwd / "staged").write_text("start\nnew\n")
+        self.git("add", "staged")
+        (self.cwd / "edited").unlink()
+        (self.cwd / "new file").write_text("private content")
+        result = self.end_review()["git"]
+        self.assertEqual(result["existing"], 2)
+        self.assertEqual(result["commits"], 1)
+        self.assertEqual(result["files"], 4)
+        self.assertEqual((result["added"], result["removed"]), (2, 2))
+        self.assertEqual(set(dict(result["paths"])), {"clean", "staged", "edited", "new file"})
+        self.assertNotIn("private content", json.dumps(result))
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "staged")
+        self.ui.remove("block:1")
+        self.assertIn("+2 -2", " ".join(self.rows()[0]))
+        self.assertIn("new file", rex.reviews.changes.details(result))
+
+    def test_existing_edits_mixed_with_task_changes(self):
+        self.repository()
+        (self.cwd / "existing").write_text("previous changes\n")
+        self.git("add", "existing")
+        self.begin_review()
+        (self.cwd / "existing").write_text("previous changes\nextra\n")
+        (self.cwd / "binary").write_bytes(b"binary\x00")
+        self.git("add", "binary")
+        result = self.end_review()["git"]
+        self.assertEqual(result["files"], 2)
+        self.assertEqual(result["uncertain"], 1)
+        self.assertEqual(result["added"] + result["removed"], 0)
+        self.assertEqual(dict(result["paths"])["binary"], "二进制")
+
+    def test_changed_branch_does_not_report_false_counts(self):
+        self.repository()
+        self.begin_review()
+        self.git("switch", "-q", "-c", "other")
+        result = self.end_review()["git"]
+        self.assertIn("分支", result["warning"])
+        self.assertNotIn("files", result)
+        self.assertIn("main → other", rex.reviews.changes.details(result))
+
+    def test_mid_turn_scan_late_baseline_and_missing_checkout(self):
+        self.repository()
+        self.ui.merge({"block:1": dict(session="demo", sid="sid", label="test",
+                       records={"": dict(app="Codex", state="working", owner={"pid": 42})})}, True, set())
+        start = self.ui.reviews.observations["block:1"].result(timeout=5)[1]
+        self.assertIn("warning", rex.reviews.changes.summarize(start, 0))
+        result = self.end_review()["git"]
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["files"], 0)
+        self.assertIn("部分时段", rex.reviews.changes.summary(result))
+        self.cwd.rename(self.cwd.with_name("moved"))
+        self.assertIn("warning", rex.reviews.changes.summarize(start, start["captured"] + 1))
+        self.assertIn("未取得", rex.reviews.changes.details(None))
+
+    def test_git_details_after_close_do_not_accept_or_run_git(self):
+        self.repository()
+        self.begin_review()
+        (self.cwd / "name\twith tab").touch()
+        record = self.end_review()
+        self.ui.remove("block:1")
+        with patch("builtins.input", return_value=""), patch("builtins.print") as output, \
+                patch.object(subprocess, "check_output", side_effect=AssertionError):
+            rex.reviews.action(self.rows()[0][0], record, "ctrl-v", self.cli, {})
+            self.assertIn("name with tab", output.call_args.args[0])
+        self.assertTrue(rex.reviews.pending())
+
+    def test_history_rewrite_and_worktree_isolation(self):
+        self.repository()
+        checkout = self.cwd / ".worktrees" / "feature~topic"
+        self.git("worktree", "add", "-q", "-b", "feature/topic", str(checkout))
+        self.cli.return_value = json.dumps({"foreground": {"cwd": str(checkout)}})
+        self.begin_review()
+        (self.cwd / "clean").write_text("outside\n")
+        (checkout / "staged").write_text("inside\n")
+        result = self.end_review()["git"]
+        self.assertEqual(result["branch"], "feature/topic")
+        self.assertEqual(result["root"], str(checkout))
+        self.assertEqual(dict(result["paths"]), {"staged": "+1 -1"})
+        self.git("-C", checkout, "commit", "-qam", "first")
+        self.begin_review()
+        self.git("-C", checkout, "commit", "-q", "--amend", "-m", "replaced")
+        result = self.end_review()["git"]
+        self.assertIn("历史", result["warning"])
+        self.assertNotIn("commits", result)
