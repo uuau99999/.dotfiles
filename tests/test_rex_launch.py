@@ -47,6 +47,42 @@ class Launcher(unittest.TestCase):
             self.assertEqual("split" in command, shortcut == "ctrl-s")
             self.assertEqual("resume" in command, shortcut == "ctrl-r")
 
+    @patch("shutil.which", side_effect=lambda name: "/bin/" + name)
+    @patch("subprocess.run")
+    def test_parallel_picker_and_cli(self, run, which):
+        with patch("runpy.run_path") as load, patch("builtins.input", return_value="feat/ui"):
+            launch = load.return_value["launch_agents"]
+            launch.return_value = ("session:first", "demo-feat/ui-cursor")
+            run.return_value = subprocess.CompletedProcess([], 0, "\ncursor\tCursor\ncodex\tCodex\n")
+            self.main([])
+            self.assertIn("--multi", run.call_args_list[0].args[0])
+            expected = [("cursor", "feat/ui-cursor", "/bin/cursor-agent"),
+                        ("codex", "feat/ui-codex", "/bin/codex")]
+            launch.assert_called_once_with(Path.cwd(), expected)
+            self.assertEqual(run.call_args.args[0][-3:],
+                             ["--rex-select", "session:first", "demo-feat/ui-cursor"])
+            self.main(["parallel", "feat/ui", "cursor", "codex"])
+            launch.assert_called_with(Path.cwd(), expected)
+            run.return_value = subprocess.CompletedProcess([], 0, "ctrl-w\ncodex\tCodex\n")
+            for args in ([], ["codex", "--worktree", "feat/ui"]):
+                launch.reset_mock()
+                self.main(args)
+                launch.assert_called_once_with(Path.cwd(), [("codex", "feat/ui", "/bin/codex")])
+
+    @patch("subprocess.run")
+    def test_invalid_batch_never_launches(self, run):
+        with patch("shutil.which", side_effect=lambda key: None if key == "grok" else "/bin/" + key):
+            for keys in (["codex", "codex"], ["codex", "grok"]):
+                with self.assertRaises(ValueError):
+                    self.main(["parallel", "task", *keys])
+            run.assert_not_called()
+            with patch("builtins.input", return_value=""), patch("sys.stderr"):
+                for action in ("ctrl-s", "ctrl-r"):
+                    run.side_effect = [subprocess.CompletedProcess([], 0, action + "\ncodex\nclaude\n"),
+                                       subprocess.CompletedProcess([], 130)]
+                    self.main([])
+            self.assertTrue(all(call.args[0][0] == "fzf" for call in run.call_args_list))
+
     @patch("subprocess.run", return_value=subprocess.CompletedProcess([], 130))
     def test_escape_and_unavailable_client(self, run):
         with patch("shutil.which", return_value=None):

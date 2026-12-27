@@ -12,6 +12,9 @@ HELPER = Path(__file__).resolve().parents[1] / ".config/rex/rex-worktree"
 
 
 class WorktreeTests(unittest.TestCase):
+    jobs = [("codex", "feat/ui-codex", "/bin/codex"),
+            ("claude", "feat/ui-claude", "/bin/claude")]
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -40,6 +43,76 @@ class WorktreeTests(unittest.TestCase):
             return result.stderr
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.rstrip("\n")
+
+    @patch("builtins.print")
+    def test_batch_from_linked_checkout(self, output):
+        source = self.home / "linked"
+        self.git("worktree", "add", "-q", "--detach", str(source))
+        self.git("-C", source, "-c", "user.name=T", "-c", "user.email=t@example.org",
+                 "commit", "-qm", "linked commit", "--allow-empty")
+        (source / ".env").write_text("local")
+        (source / "src").mkdir()
+        calls = []
+
+        def rex(*args):
+            if args[0] == "ls":
+                return '{"sessions":[]}'
+            calls.append(args)
+            if args[0] == "new":
+                return json.dumps({"session_id": "id-" + args[1]})
+
+        with patch.dict(self.w, rex=rex), patch("builtins.input", return_value="y"):
+            first = self.w["launch_agents"](source / "src", self.jobs)
+        self.assertEqual(first, ("id-demo repo-feat/ui-codex", "demo repo-feat/ui-codex"))
+        for index, (key, branch, exe) in enumerate(self.jobs):
+            target = self.root / ".worktrees" / ("feat~ui-" + key)
+            label = "demo repo-" + branch
+            self.assertEqual(self.git("-C", target, "rev-parse", "HEAD"),
+                             self.git("-C", source, "rev-parse", "HEAD"))
+            self.assertEqual(self.git("-C", target, "branch", "--show-current"), branch)
+            self.assertFalse((target / ".env").exists())
+            self.assertEqual(calls[2 * index], ("new", label, "--cwd", str(target), "--json"))
+            self.assertEqual(calls[2 * index + 1], ("window", "new", "-s", "id-" + label,
+                                                     "--cwd", str(target), "--json", "--", exe))
+
+    @patch("builtins.print")
+    def test_batch_revalidates_before_any_creation(self, output):
+        launch = self.w["launch_agents"]
+        with patch.dict(self.w, sessions=lambda: {}):
+            with patch("builtins.input", return_value="n"):
+                self.assertIsNone(launch(self.root, self.jobs))
+
+            def change_head(prompt):
+                self.git("-c", "user.name=T", "-c", "user.email=t@example.org",
+                         "commit", "-qm", "changed", "--allow-empty")
+                return "yes"
+
+            with patch("builtins.input", side_effect=change_head), self.assertRaises(ValueError):
+                launch(self.root, self.jobs)
+            self.git("branch", "feat/ui-claude")
+            with patch("builtins.input", return_value="y"), self.assertRaises(ValueError):
+                launch(self.root, self.jobs)
+        self.assertFalse((self.root / ".worktrees").exists())
+        self.assertFalse(self.git("branch", "--list", "feat/ui-codex"))
+
+    @patch("builtins.print")
+    def test_batch_rejects_live_session_for_missing_checkout(self, output):
+        target = self.root / ".worktrees/feat~ui-claude"
+        self.w["session_file"](target).write_text("stale\n")
+        with patch.dict(self.w, sessions=lambda: {"stale": "old"}), patch("builtins.input", return_value="y"):
+            with self.assertRaisesRegex(ValueError, "Rex"):
+                self.w["launch_agents"](self.root, self.jobs)
+        self.assertFalse((self.root / ".worktrees").exists())
+
+    @patch("builtins.print")
+    def test_batch_keeps_work_on_partial_failure(self, output):
+        rex = MagicMock(side_effect=['{"sessions":[]}', '{"session_id":"first"}',
+                                     "ok", ValueError("offline")])
+        with patch.dict(self.w, rex=rex), patch("builtins.input", return_value="yes"):
+            with self.assertRaisesRegex(ValueError, "feat/ui-claude.*1/2"):
+                self.w["launch_agents"](self.root, self.jobs)
+        for key, _, _ in self.jobs:
+            self.assertTrue((self.root / ".worktrees" / ("feat~ui-" + key) / ".git").exists())
 
     def test_list_and_checkout_from_subdirectory(self):
         subdir = self.root / "src"

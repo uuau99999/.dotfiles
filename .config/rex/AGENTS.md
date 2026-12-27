@@ -33,7 +33,7 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
   Pass the source ID from Lua and use a non-interactive /bin/sh for previews.
   `cmd+k` retains the native picker.
 
-- `prefix+f/p/w` record destination and source IDs in writable `~/.config/rex/picker-pair` after a successful switch.
+- `prefix+f/p/w` and isolated launches from `prefix+b` record destination and source IDs in writable `~/.config/rex/picker-pair` after a successful switch.
   Keep those two IDs first, followed by older live IDs in most recently used order.
   `prefix+f` uses fzf’s default bottom prompt and lists recent sessions first from the bottom, then unvisited sessions in Rex order, with the current session last.
   `prefix+l` toggles the first two IDs when both sessions exist, otherwise uses `focus_history.reverse` excluding the current session.
@@ -44,7 +44,9 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
 ## Agent launcher
 
 - `prefix+b` opens a fresh `agent-launcher` via `tmux-sessionizer --rex-launch` in the invoking terminal directory. Pass the focused block ID before creating the layer. Target that block for Ctrl-S splits and its session for new tabs.
-- Deploy `.config/rex/ai` as `~/.local/bin/ai`. Enter opens a tab. Ctrl-R delegates resume to supported clients. Use fixed client arguments and preserve the client's permissions. Outside Rex the CLI replaces itself with the client. Never run a real agent for a launcher test. Use `tests/test_rex_launch.py` and isolated stub executables.
+- Deploy `.config/rex/ai` as `~/.local/bin/ai`. Enter opens a tab. Ctrl-R delegates resume to supported clients. Use fixed client arguments and preserve the client's permissions. Outside Rex a regular single launch replaces the CLI with the client. Never run a real agent for a launcher test. Use `tests/test_rex_launch.py` and isolated stub executables.
+- Tab selects multiple clients for Enter. Ctrl-W also isolates a single client. Keep split and resume single-client only. `ai parallel TOPIC CLIENT ...` appends each client key for multiple selections. `ai CLIENT --worktree BRANCH` uses the exact new branch name.
+- Load the adjacent `rex-worktree` helper only for isolated launches. Resolve all executables, preview flat paths and the invoking checkout's HEAD, require confirmation and revalidate the batch before creation. Finish every checkout before opening agent tabs. Never copy local changes, invoke Init or forward the task name as a prompt. Preserve partial work. Focus the first session via the shared switcher. Test with temporary Git repositories and stub clients.
 
 ## Worktrees
 

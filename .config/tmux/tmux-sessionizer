@@ -14,6 +14,14 @@ source_session_arg=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --rex-select)
+      rex_mode=1
+      task_mode=select
+      target_session="${2:?missing Rex session ID}"
+      target_label="${3:?missing Rex session label}"
+      source_session_arg="${REX_LAUNCH_SOURCE:-}"
+      shift 3
+      ;;
     --rex-launch)
       rex_mode=1
       task_mode=launch
@@ -125,6 +133,10 @@ if [[ "$rex_mode" -eq 1 ]]; then
     local message="$1"
     local code="${2:-1}"
     printf '%s\n' "$message" >&2
+    # The launcher handles its own recovery prompt after a failed switch.
+    if [[ "$task_mode" == select ]]; then
+      exit "$code"
+    fi
     printf '\nPress any key to close...\n' >&2
     if [[ -t 0 ]]; then
       IFS= read -r -n 1 -s _ || true
@@ -206,7 +218,7 @@ if [[ "$rex_mode" -eq 1 ]]; then
   setup_rex_path
 
   if [[ "$task_mode" == launch ]]; then
-    python3 "$HOME/.local/bin/ai" --origin "$origin_block" ||
+    REX_LAUNCH_SOURCE="$source_session_arg" python3 "$HOME/.local/bin/ai" --origin "$origin_block" ||
       pause_and_fail "Agent 启动失败，请检查 Rex、fzf 和客户端安装。"
     exit 0
   fi
@@ -218,6 +230,9 @@ if [[ "$rex_mode" -eq 1 ]]; then
   fi
 
   for dep in fzf jq rex; do
+    if [[ "$task_mode" == select && "$dep" == fzf ]]; then
+      continue
+    fi
     if ! command -v "$dep" >/dev/null 2>&1; then
       pause_and_fail "tmux-sessionizer: '$dep' not found in PATH" 127
     fi
@@ -243,7 +258,10 @@ if [[ "$rex_mode" -eq 1 ]]; then
 
     local sessions_json="" selected="" session_id="" label=""
 
-    if [[ "$task_mode" == worktrees ]]; then
+    if [[ "$task_mode" == select ]]; then
+      session_id="$target_session"
+      label="$target_label"
+    elif [[ "$task_mode" == worktrees ]]; then
       selected="$(python3 "$HOME/.local/bin/rex-worktree" --panel)" ||
         pause_and_fail "Worktree 面板启动失败，请检查当前 Git 仓库。"
       [[ -n "$selected" ]] || return 0

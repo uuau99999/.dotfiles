@@ -63,25 +63,29 @@ def exclude_checkout(root, target):
 
 
 def checkout(cwd, root, paths, refs, ref, new_branch=None, *, preview=False):
-    if ref not in refs:
+    if ref not in refs and new_branch is None:
         raise ValueError("Branch no longer exists. Reopen the picker.")
     remote = ref.startswith("refs/remotes/")
-    base = ref
-    if ref.startswith("detached/"):
-        base = ref.split("/")[-1]
+    base = ref.split("/")[-1] if ref.startswith("detached/") else ref
+    if new_branch is not None:
+        # Batch launches pass the exact commit shown in the confirmation.
+        if ref not in refs and ref != git(cwd, "rev-parse", "--verify", "HEAD^{commit}"):
+            raise ValueError("起始提交已变化，请重新确认")
+        name = new_branch
+        local = "refs/heads/" + name
+        if not name or name.startswith("-") or local in paths or any(
+                key == local or key.startswith(local + "/") or local.startswith(key + "/")
+                for key in refs):
+            raise ValueError(f"新分支名无效、已存在或冲突：{printable(name)}")
+        git(cwd, "check-ref-format", local)
+    elif ref.startswith("detached/"):
         name = "detached-" + base[:12]
         local = ref
     else:
         name = ref.split("/", 3)[3] if remote else ref[len("refs/heads/"):]
         local = "refs/heads/" + name
-    if new_branch is not None:
-        name = new_branch
-        local = "refs/heads/" + name
-        if not name or name.startswith("-") or local in refs:
-            raise ValueError("新分支名无效或已存在")
-        git(cwd, "check-ref-format", local)
-    elif remote and local in refs and refs[local] != ref:
-        raise ValueError(f"Local {name} already exists with a different upstream. Select the local branch.")
+        if remote and local in refs and refs[local] != ref:
+            raise ValueError(f"Local {name} already exists with a different upstream. Select the local branch.")
     if local in paths:
         target = paths[local]
         if "\n" in str(target) or "\t" in str(target):
@@ -177,6 +181,48 @@ def open_session(target, label, command=None):
         rex("window", "new", "-s", sid, "Init", "--cwd", str(target), "--keep-open",
             "--shell=none", "--json", "--", *command)
     return sid, label
+
+
+def launch_agents(cwd, jobs):
+    root, paths, refs = branches(cwd)
+    if root.name.startswith("-"):
+        raise ValueError("Rex 会话名不能以 - 开头")
+    base = git(cwd, "rev-parse", "--verify", "HEAD^{commit}")
+    plan = []
+    for key, branch, exe in jobs:
+        target = checkout(cwd, root, paths, refs, base, branch, preview=True)
+        plan.append((key, branch, exe, target))
+    print(f"基于 HEAD {base[:12]}，仅包含已提交内容，不执行工作树初始化。")
+    for key, branch, _, target in plan:
+        print(f"{key}  {printable(branch)}  →  {printable(target)}")
+    if input("创建工作树并启动？[y/N] ").strip().lower() not in ("y", "yes"):
+        return None
+
+    live = sessions()
+    fresh = branches(cwd)
+    if fresh[0] != root:
+        raise ValueError("主工作树已变化，请重试")
+    for _, branch, _, target in plan:
+        checkout(cwd, *fresh, base, branch, preview=True)
+        if cached_id(target) in live:
+            raise ValueError(f"该路径仍有关联的 Rex 会话：{printable(target)}")
+
+    # Finish Git operations before any client can start editing files.
+    prepared, started = [], []
+    try:
+        for key, branch, exe, _ in plan:
+            target, label = checkout(cwd, *fresh, base, branch)
+            prepared.append((key, branch, exe, target, label))
+        for key, branch, exe, target, label in prepared:
+            verify_checkout(root, target, "refs/heads/" + branch)
+            sid, label = open_session(target, label)
+            rex("window", "new", "-s", sid, "--cwd", str(target), "--json", "--", exe)
+            started.append((sid, label))
+            print(f"已启动 {key}  {printable(label)}")
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"{printable(branch)} 失败，已启动 {len(started)}/{len(plan)}。"
+                         f"已创建的工作树和会话均保留，可用 prefix+w 查看。\n{exc}") from exc
+    return started[0]
 
 
 def block_dir(bid):

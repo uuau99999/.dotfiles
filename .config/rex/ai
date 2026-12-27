@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open a local agent in the invoking directory without changing client permissions."""
+"""Launch local agents in the current directory or independent Rex worktrees."""
 import argparse
 import os
 from pathlib import Path
@@ -25,28 +25,33 @@ def pick(cwd, in_rex):
     directory = "".join(c if c.isprintable() else " " for c in str(cwd))
     actions = "Enter 新标签    Ctrl-S 右分屏" if in_rex else "Enter 当前终端"
     result = subprocess.run([
-        "fzf", "--layout=reverse", "--no-sort", "--no-multi", "--delimiter=\t",
-        "--with-nth=2..", "--expect=ctrl-s,ctrl-r", "--prompt=启动 Agent › ",
-        "--header", directory + "\n" + actions + "    Ctrl-R 恢复    Esc 取消",
+        "fzf", "--layout=reverse", "--no-sort", "--multi", "--delimiter=\t",
+        "--with-nth=2..", "--expect=ctrl-s,ctrl-r,ctrl-w", "--prompt=启动 Agent › ",
+        "--header", directory + "\n" + actions + "    Ctrl-R 恢复    Esc 取消"
+        "\nTab 多选后按 Enter 并行启动    Ctrl-W 独立工作树",
     ], input="\n".join(rows), text=True, stdout=subprocess.PIPE)
     if result.returncode in (1, 130):
         return None
     result.check_returncode()
-    action, row = result.stdout.split("\n", 1)
-    key = row.partition("\t")[0]
-    if key not in CLIENTS:
+    action, *rows = result.stdout.splitlines()
+    keys = [row.partition("\t")[0] for row in rows]
+    if not keys or any(key not in CLIENTS for key in keys):
         return None
-    return key, action == "ctrl-s", action == "ctrl-r"
+    return keys, action
 
 
-def launch(key, cwd, origin, split, resume):
+def client_command(key, resume=False):
     name, exe, flag = CLIENTS[key]
     path = shutil.which(exe)
     if not path:
         raise ValueError(f"找不到 {exe}，请检查安装和 PATH")
     if resume and not flag:
         raise ValueError(f"{name} 暂未配置恢复入口")
-    command = [os.path.abspath(path)] + ([flag] if resume else [])
+    return [os.path.abspath(path)] + ([flag] if resume else [])
+
+
+def launch(key, cwd, origin, split, resume):
+    command = client_command(key, resume)
     if not origin:
         if split:
             raise ValueError("右分屏需要在 Rex 终端内使用")
@@ -58,8 +63,42 @@ def launch(key, cwd, origin, split, resume):
                     "--", *command], stdout=subprocess.DEVNULL, check=True)
 
 
+def isolated(cwd, keys, topic=None):
+    # Load the adjacent Home Manager helper only on the worktree path.
+    import runpy
+    if len(set(keys)) != len(keys):
+        raise ValueError("请为每个工作树选择不同的客户端")
+    executables = [client_command(key)[0] for key in keys]
+    if topic is None:
+        topic = input("任务名（如 feature/upload，留空取消）› ").strip()
+        if not topic:
+            return
+    if not topic.strip():
+        raise ValueError("任务名不能为空")
+    jobs = [(key, topic if len(keys) == 1 else f"{topic}-{key}", exe)
+            for key, exe in zip(keys, executables)]
+    if not shutil.which("rex"):
+        bundled = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS"
+        os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + bundled
+    worktree = runpy.run_path(str(Path(__file__).with_name("rex-worktree")))
+    selected = worktree["launch_agents"](cwd, jobs)
+    if selected:
+        switcher = Path.home() / ".config/tmux/tmux-sessionizer"
+        try:
+            subprocess.run(["bash", str(switcher), "--rex-select", *selected], check=True)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ValueError("Agent 已启动，切换失败。请用 prefix+f 进入会话。") from exc
+
+
 def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__)
+    cwd = Path.cwd()
+    if argv[:1] == ["parallel"]:
+        parser = argparse.ArgumentParser(prog="ai parallel", description=__doc__)
+        parser.add_argument("topic")
+        parser.add_argument("clients", nargs="+", choices=CLIENTS)
+        args = parser.parse_args(argv[1:])
+        return isolated(cwd, args.clients, args.topic)
+    parser = argparse.ArgumentParser(description=__doc__, epilog="ai parallel TOPIC CLIENT CLIENT ...")
     parser.add_argument("client", nargs="?", choices=["new", *CLIENTS])
     clients = parser.add_mutually_exclusive_group()
     for key in CLIENTS:
@@ -67,13 +106,17 @@ def main(argv):
                              help=argparse.SUPPRESS)
     parser.add_argument("--resume", action="store_true", help="Use the native resume command")
     parser.add_argument("--split", action="store_true", help="Split the original Rex pane to the right")
+    parser.add_argument("--worktree", metavar="BRANCH", help="Create a new branch and Rex session")
     parser.add_argument("--origin", default=os.getenv("REX_BLOCK"), help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.client == "new":
         args.client = args.selected
     elif args.selected:
         parser.error("Use ai new --" + args.selected)
-    cwd = Path.cwd()
+    if args.worktree is not None:
+        if not args.client or args.split or args.resume:
+            parser.error("Use ai CLIENT --worktree BRANCH without --split or --resume")
+        return isolated(cwd, [args.client], args.worktree)
     if args.client:
         launch(args.client, cwd, args.origin, args.split, args.resume)
         return
@@ -81,9 +124,15 @@ def main(argv):
         selection = pick(cwd, bool(args.origin))
         if not selection:
             return
-        key, split, resume = selection
+        keys, action = selection
         try:
-            launch(key, cwd, args.origin, split or args.split, resume or args.resume)
+            split = action == "ctrl-s" or args.split
+            resume = action == "ctrl-r" or args.resume
+            if len(keys) > 1 or action == "ctrl-w":
+                if split or resume:
+                    raise ValueError("分屏或恢复仅支持单选，请按 Enter 并行启动")
+                return isolated(cwd, keys)
+            launch(keys[0], cwd, args.origin, split, resume)
             return
         except (OSError, ValueError, subprocess.CalledProcessError) as exc:
             print(exc, file=sys.stderr)

@@ -14,7 +14,7 @@
   `--rex` or a Rex terminal (`REX_BLOCK`) uses Rex sessions instead: repo basename as the label, plain shell on create, then `rex -C <client> do session.select`.
   Remote Control must be on.
   Repository discovery walks the `~/.tmux-repo` roots at depth 0-2 with bash globs, pruning nested repos, without forking `test` per directory.
-  `--rex-launch` passes the original block ID to `ai` after setting up PATH. Keep this out of session switching and history.
+  `--rex-launch` passes the original block ID to `ai` after setting up PATH. Ordinary tab and split launches leave switch history alone. For isolated worktrees, pass the source session through `REX_LAUNCH_SOURCE` and let `--rex-select` switch to the first newly prepared session by ID using the shared history path.
   `--rex-worktrees` lets the Python panel prepare the checkout and session. Share client selection and switch history with the session and project pickers. Empty output cancels.
   `--session-id` from Lua skips the `rex whoami` lookup.
 

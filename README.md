@@ -250,7 +250,7 @@ Prefix is also `C-q`. Auto Title names tabs/panes from cwd, git branch, and agen
 
 ### rex
 
-Config lives at `.config/rex/init.lua` (read-only symlink; edit in-repo then rebuild). Prefix is also `C-q`. `cmd+k` keeps Rex's default session picker (`session.switch`). `prefix+f` runs `tmux-sessionizer --rex-sessions` with fzf and a terminal preview. Reading upward from the bottom prompt, the picker shows sessions used via `prefix+f` or `prefix+p` most recent first, followed by unvisited sessions in Rex order, with the current session last. It selects by session ID without reading `~/.tmux-repo`. Press `ctrl+q`, release it, then press `f`; holding Control makes the second key `ctrl+f`, which does not match the binding. `prefix+p` opens a floating layer that runs `~/.config/tmux/tmux-sessionizer --rex`: the same `~/.tmux-repo` roots and `tmux-preview` fzf UI as tmux, then it focuses the session whose label matches the repo basename or creates a plain shell session in that directory. Every invocation opens a fresh floating terminal in the active window. The search prompt starts while Rex lists sessions or the shell scans repositories. Selection or Esc ends the process and closes the layer. Only session switch history is retained for ordering and `prefix+l`. Switching the visible session needs **Remote Control** turned on in Rex Settings > General. The older native-palette action `pick_git_session` is still in `init.lua` but unbound. `prefix+l` toggles the last pair selected with `prefix+f`, `prefix+p` or `prefix+w`. Sidebar switches do not rewrite the pair. Outside the pair or if a session closed, it uses Rex focus history. `prefix+g`, `prefix+n`, and `prefix+m` toggle floating panes labeled `gitu`, `nvim`, and `scratch`; they are scoped to the session, so any tab finds the same pane, and minimizing keeps the program running. Tab switching keeps Rex's defaults: `ctrl+tab` / `ctrl+shift+tab` and `shift+cmd+]` / `shift+cmd+[`. `prefix+[` enters Rex's vim-style Copy Mode (`shift+cmd+c` also works), and `prefix+]` pastes the clipboard.
+Config lives at `.config/rex/init.lua` (read-only symlink; edit in-repo then rebuild). Prefix is also `C-q`. `cmd+k` keeps Rex's default session picker (`session.switch`). `prefix+f` runs `tmux-sessionizer --rex-sessions` with fzf and a terminal preview. Reading upward from the bottom prompt, the picker shows sessions used via `prefix+f` or `prefix+p` most recent first, followed by unvisited sessions in Rex order, with the current session last. It selects by session ID without reading `~/.tmux-repo`. Press `ctrl+q`, release it, then press `f`; holding Control makes the second key `ctrl+f`, which does not match the binding. `prefix+p` opens a floating layer that runs `~/.config/tmux/tmux-sessionizer --rex`: the same `~/.tmux-repo` roots and `tmux-preview` fzf UI as tmux, then it focuses the session whose label matches the repo basename or creates a plain shell session in that directory. Every invocation opens a fresh floating terminal in the active window. The search prompt starts while Rex lists sessions or the shell scans repositories. Selection or Esc ends the process and closes the layer. Only session switch history is retained for ordering and `prefix+l`. Switching the visible session needs **Remote Control** turned on in Rex Settings > General. The older native-palette action `pick_git_session` is still in `init.lua` but unbound. `prefix+l` toggles the last pair selected with `prefix+f`, `prefix+p`, `prefix+w` or an isolated launch from `prefix+b`. Sidebar switches do not rewrite the pair. Outside the pair or if a session closed, it uses Rex focus history. `prefix+g`, `prefix+n`, and `prefix+m` toggle floating panes labeled `gitu`, `nvim`, and `scratch`; they are scoped to the session, so any tab finds the same pane, and minimizing keeps the program running. Tab switching keeps Rex's defaults: `ctrl+tab` / `ctrl+shift+tab` and `shift+cmd+]` / `shift+cmd+[`. `prefix+[` enters Rex's vim-style Copy Mode (`shift+cmd+c` also works), and `prefix+]` pastes the clipboard.
 
 **Agent task titles.** In a Rex terminal, run `~/.local/bin/rex-title '优化工作区切换动画'` to name the current pane and, if focused, its tab. The session keeps its repository name. SketchyBar prefers the pane label over the terminal title. A custom label protects that pane or tab independently. Reset it to the Rex default to allow automatic naming again.
 
@@ -266,7 +266,7 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `prefix + ]` | Paste the clipboard into the focused pane |
 | `prefix + 1..9` | Go to tab |
 | `prefix + l` | Toggle to the other of the two most recently used sessions |
-| `prefix + b` | Launch or resume a local agent in the current directory |
+| `prefix + b` | Launch or resume an agent, or start several in independent worktrees |
 | `prefix + a` | Search live agents, inspect worktrees and accept pending reviews |
 | `prefix + shift+a` | Cycle backwards through all agent panes, including idle panes |
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
@@ -283,9 +283,15 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `M-Up` / `M-Down` | Focus pane up / down |
 | `alt+j` / `alt+k` | Next / previous tab |
 
-**Agent launcher.** Press `Ctrl+q`, then `b` in a terminal or run `ai`. The picker shows the working directory and checks the PATH for Claude Code, Codex, Cursor Agent, Grok Build and OpenCode on each launch. Use `prefix+w` first to choose an isolated worktree. Enter opens a new tab, Ctrl+S splits the original terminal to the right, and Ctrl+R starts the client's native resume flow in a tab. Grok may resume the latest session directly. OpenCode only supports new launches here. Esc cancels. The launcher supplies no prompt or permission overrides.
+**Agent launcher.** Press `Ctrl+q`, then `b` in a terminal or run `ai`. The picker shows the working directory and checks the PATH for Claude Code, Codex, Cursor Agent, Grok Build and OpenCode on each launch. For one client, Enter opens a new tab, Ctrl+S splits the original terminal to the right, and Ctrl+R starts the client's native resume flow in a tab. Grok may resume the latest session directly. OpenCode only supports new launches here. Esc cancels. The launcher supplies no prompt or permission overrides.
 
-Home Manager installs `~/.local/bin/ai`. Install each desired client separately. Outside Rex, `ai` starts the selected client in the current shell and splits are unavailable.
+Home Manager installs `~/.local/bin/ai`. Install each desired client separately. Outside Rex, a regular single launch uses the current shell and splits are unavailable.
+
+**Independent worktrees.** In `prefix+b`, mark each client with Tab and press Enter. For a single isolated client press Ctrl+W. Enter a task name, review the commit, branches and paths, then type `y` to launch. Leave the name blank or press Enter at confirmation to cancel. This mode requires a running Rex server and Remote Control for switching.
+
+For example, selecting Codex and Claude with `feature/upload` creates `feature/upload-codex` and `feature/upload-claude`. Each gets a flat directory under the primary checkout (e.g. `.worktrees/feature~upload-codex`) and a separate `<project>-<branch>` session with a shell and an agent tab. A single client uses the exact branch name. All branches start from the invoking checkout's committed HEAD. Uncommitted files stay in place. The launcher skips initialization and sends no task text to the clients.
+
+The first selected session gets focus. Use `prefix+f` to visit the others and `prefix+l` to return after the initial switch. Split and resume are single-client actions in the current directory. Existing branches and occupied directories block the batch. Use `prefix+w` to open existing worktrees or recover after a partial failure. Created branches, worktrees and sessions are preserved.
 
 ```bash
 ai codex
@@ -293,6 +299,8 @@ ai claude --split
 ai cursor --resume
 ai new --grok
 ai opencode
+ai cursor --worktree feature/upload
+ai parallel feature/upload codex claude cursor grok
 ```
 
 **Worktree manager.** Press `Ctrl+q`, then `w`, or run **Git: Manage Worktrees** in the Rex palette. Each invocation opens a fresh fzf panel for the current repository. The current checkout (●) and other worktrees appear first, followed by local and remote-tracking branches. Fetch separately to update remote refs. Search or select a branch immediately while Git and agent details load in the background. The same panel fills in changes, ahead/behind counts and Rex agents matched by their foreground directory, keeping the query and selection. Ctrl+R reads a fresh branch list. Git actions remain available if the SketchyBar listener is offline.
