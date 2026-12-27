@@ -112,7 +112,7 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 │   ├── yazi/                    # File manager
 │   ├── zsh/                     # Writable ~/.zshrc template (sources HM file)
 │   └── starship.toml
-├── .claude/                     # Claude Code (CLAUDE.md + hooks via HM; settings.json stays local)
+├── .claude/                     # Claude Code (CLAUDE.md, rex-agent skill and hooks via HM, settings.json stays local)
 │   ├── CLAUDE_GLOBAL.md         # → ~/.claude/CLAUDE.md
 │   ├── CLAUDE.md                # Project-local instructions for this repo
 │   ├── settings.json            # reference copy; not linked
@@ -254,7 +254,7 @@ Config lives at `.config/rex/init.lua` (read-only symlink; edit in-repo then reb
 
 **Agent task titles.** In a Rex terminal, run `~/.local/bin/rex-title '优化工作区切换动画'` to name the current pane and, if focused, its tab. The session keeps its repository name. SketchyBar prefers the pane label over the terminal title. A custom label protects that pane or tab independently. Reset it to the Rex default to allow automatic naming again.
 
-After a rebuild, start a fresh agent conversation. Codex and Grok use a managed section in their existing configuration directories (`~/.codex/AGENTS.md`, `~/.grok/AGENTS.md`). Claude imports the shared rule. Cursor CLI receives it at session start and on each prompt through `beforeSubmitPrompt`, including resumed chats. If Cursor sets a terminal title without calling the helper, the SketchyBar listener mirrors that title to the pane and focused tab when the title owner matches the Cursor process. Manual labels and explicit helper titles take priority. Review new hooks in Cursor. If you install Codex or Grok later, run `~/.local/bin/rex-title --install-rules`. The agent chooses a short Chinese title when the goal changes. This depends on instruction following and shell access. The helper makes no model requests and reads no transcripts. It changes Rex labels only, leaving each agent’s own chat history untouched.
+After a rebuild, start a fresh agent conversation. Codex, Grok and OpenCode use a managed section in their existing configuration directories (`~/.codex/AGENTS.md`, `~/.grok/AGENTS.md`, `~/.config/opencode/AGENTS.md`). Claude imports the shared rule. Cursor CLI receives it at session start and on each prompt through `beforeSubmitPrompt`, including resumed chats. If Cursor sets a terminal title without calling the helper, the SketchyBar listener mirrors that title to the pane and focused tab when the title owner matches the Cursor process. Manual labels and explicit helper titles take priority. Review new hooks in Cursor. If you install Codex, Grok or OpenCode later, run `~/.local/bin/rex-title --install-rules`. The agent chooses a short Chinese title when the goal changes. This depends on instruction following and shell access. The helper makes no model requests and reads no transcripts. It changes Rex labels only, leaving each agent’s own chat history untouched.
 
 
 | Keys | Action |
@@ -283,7 +283,7 @@ After a rebuild, start a fresh agent conversation. Codex and Grok use a managed 
 | `M-Up` / `M-Down` | Focus pane up / down |
 | `alt+j` / `alt+k` | Next / previous tab |
 
-**Agent launcher.** Press `Ctrl+q`, then `b` in a terminal or run `ai`. The picker shows the working directory and checks the PATH for Claude Code, Codex, Cursor Agent, Grok Build and OpenCode on each launch. For one client, Enter opens a new tab, Ctrl+S splits the original terminal to the right, and Ctrl+R starts the client's native resume flow in a tab. Grok may resume the latest session directly. OpenCode only supports new launches here. Esc cancels. The launcher supplies no prompt or permission overrides.
+**Agent launcher.** Press `Ctrl+q`, then `b` in a terminal or run `ai`. The picker shows the working directory and checks the PATH for Claude Code, Codex, Cursor Agent, Grok Build and OpenCode on each launch. For one client, Enter opens a new tab, Ctrl+S splits the original terminal to the right, and Ctrl+R starts the client's native resume flow in a tab. Grok may resume the latest session directly. OpenCode only supports new launches here. Esc cancels. The picker supplies no prompt or permission overrides.
 
 Home Manager installs `~/.local/bin/ai`. Install each desired client separately. Outside Rex, a regular single launch uses the current shell and splits are unavailable.
 
@@ -302,6 +302,37 @@ ai opencode
 ai cursor --worktree feature/upload
 ai parallel feature/upload codex claude cursor grok
 ```
+
+**Delegate development to a named agent.** From a client with shell access, ask it to create a branch and assign a specific task to Codex, Claude, Cursor, Grok or OpenCode. The shared instructions point to `~/.local/bin/ai dispatch`. The calling agent can run outside Rex. The target needs an installed client and a running local Rex server. Every dispatch starts a fresh Rex session with the agent in its first terminal. The visible session keeps focus. Use `prefix+f` to visit it for trust, login or permission prompts.
+
+```bash
+ai dispatch codex --branch feat/upload --base origin/main --dry-run
+ai dispatch codex --branch feat/upload --base origin/main <<'TASK'
+Implement upload retries and add regression tests. Leave the changes uncommitted.
+TASK
+```
+
+- The current Git checkout supplies HEAD by default. Use `--repo PATH` to choose a repository. Use `--base NAME` to branch from a local or remote-tracking ref, or `--existing --branch NAME` for an unused local branch or a unique remote match. Fetch separately if fresh remote refs are needed. Occupied paths and branches in use are rejected.
+- Preview checks branch and path availability without opening Rex. The real command creates the worktree for branch mode and launches the selected client. Send only the authorized task via UTF-8 stdin (up to 32 KiB). No transcript, credentials, permission switches or initialization scripts are supplied by the launcher. The task reaches the client's native prompt argument and can be visible in its process arguments and chat history.
+- Read the JSON receipt. `stage=launched` means the client process started. Check progress in `prefix+a` or inspect the returned `session_id` and `block_id` with Rex. A runtime failure returns a nonzero exit code with the failing stage and known resources. Inspect them before retrying. Created worktrees are preserved. An agent exiting can close its Rex session.
+
+**Claude Code subagents in Rex.** After rebuilding, start a fresh Claude Code conversation. Ask Claude to start a subagent or invoke `/rex-agent Review my current changes in a separate Rex session`. The skill chooses a short session label for a review and prefers an isolated branch for implementation. You can also specify the branch, session label or an installed Claude agent role. Claude decides whether to follow a natural-language request. The same CLI works from other shell-capable clients.
+
+```bash
+# Same directory and uncommitted files, separate terminal and conversation.
+ai dispatch claude --session project-review <<'TASK'
+Review the current changes. Report findings without editing files.
+TASK
+
+# Separate worktree. Use a Claude agent definition available in that checkout.
+ai dispatch claude --branch feat/retries --agent backend-engineer <<'TASK'
+Implement retry handling and run the related tests.
+TASK
+```
+
+- Choose exactly one of `--session LABEL` and `--branch NAME`. Session mode also works outside Git. It shares files, skips worktree creation and leaves the checkout's session mapping intact. The label must be unused. Preview with `--dry-run` checks arguments without connecting to Rex. Live session conflicts are checked at launch.
+- `--agent NAME` forwards a named Claude role to [Claude Code](https://code.claude.com/docs/en/sub-agents). Omit it for a general Claude session. Project-local definitions must exist in the selected directory. The launcher preserves client permissions.
+- This starts a separate Claude process. Native Agent calls stay in Claude Code. They are not intercepted or duplicated. The calling conversation receives the launch receipt. To follow the work, use `prefix+a` or `prefix+f`. Results do not flow back through the native Agent tool.
 
 **Worktree manager.** Press `Ctrl+q`, then `w`, or run **Git: Manage Worktrees** in the Rex palette. Each invocation opens a fresh fzf panel for the current repository. The current checkout (●) and other worktrees appear first, followed by local and remote-tracking branches. Fetch separately to update remote refs. Search or select a branch immediately while Git and agent details load in the background. The same panel fills in changes, ahead/behind counts and Rex agents matched by their foreground directory, keeping the query and selection. Ctrl+R reads a fresh branch list. Git actions remain available if the SketchyBar listener is offline.
 
@@ -324,7 +355,7 @@ New checkout paths are ignored locally via Git's `info/exclude` when needed. The
 
 **Agent navigation** requires Rex Remote Control and the macOS SketchyBar listener. Priority runs from permission requests to other blocked tasks, errors, unopened completions, running tasks and idle panes. Reverse cycling wraps around and keeps its order until membership or external focus changes. Use `prefix+l` to return after switching sessions.
 
-**Agent overview** (`prefix+a`) lists live tasks, pending reviews and recent idle panes. Type to filter by project, task or public message. Ordinary idle and completed rows expire from this view after 30 minutes. Pending reviews remain until you accept them, even after the pane closes or the listener restarts. Each observed turn has its own review. The review row shows completion time and elapsed work time. Opening a pane clears its unread indicator independently of review status.
+**Agent overview** (`prefix+a`) lists live tasks, pending reviews and recent idle panes. Type to filter by project, task or public message. Ordinary idle and completed rows expire from this view after 30 minutes. Pending reviews remain until you accept them, even after the pane closes or the listener restarts. New turns with a complete Git comparison and no changed files or commits stay in the live completion list without adding a review. Unknown, partial and failed comparisons still get reviews. Existing reviews are preserved. Failed and interrupted checks are highlighted. The review row shows completion time and elapsed work time. Opening a pane clears its unread indicator independently of review status.
 
 | Key in the overview | Action |
 | --- | --- |
@@ -332,7 +363,9 @@ New checkout paths are ignored locally via Git's `info/exclude` when needed. The
 | Ctrl+G / Ctrl+N | Open Gitu / Neovim in the task directory and return to the overview on exit |
 | Ctrl+T | Choose project checks or a custom command, then confirm with `y` to run in a Verify tab |
 | Ctrl+V | View the latest verification results and the saved Git comparison for a pending review |
-| Ctrl+X | Confirm the selected review with `y`. An empty answer cancels. This leaves the checkout and agent untouched |
+| Ctrl+P | Toggle pending reviews only, keeping the search text |
+| Tab / Shift+Tab | Mark or unmark individual rows for batch acceptance |
+| Ctrl+X | Inspect the marked reviews or the current review, then confirm once with `y`. Enter cancels. Mixed selections and running checks block batch acceptance. A change during confirmation requires a refresh |
 | Ctrl+R / Esc | Refresh with the current search / close |
 
 Commands run directly without shell expansion. Check the displayed directory before confirming. Verification does not automatically accept a review. If a pane is gone or has moved on to another turn, use the saved directory for inspection. An unavailable directory prevents local actions.
@@ -410,7 +443,7 @@ After a rebuild (`darwin-rebuild switch` or `home-manager switch`, always with `
 
 ### AI tooling
 
-- **Claude Code**: `CLAUDE_GLOBAL.md` and hooks under `.claude/` deploy to `~/.claude/` via `nix/apps/claude-code.nix`. `~/.claude/settings.json` is a writable local file and is not linked by home-manager. This repo’s own notes are in `.claude/CLAUDE.md`.
+- **Claude Code**: `CLAUDE_GLOBAL.md`, the `/rex-agent` skill and hooks under `.claude/` deploy to `~/.claude/` via `nix/apps/claude-code.nix`. `~/.claude/settings.json` is a writable local file and is not linked by home-manager. This repo’s own notes are in `.claude/CLAUDE.md`.
 - **Codex**: hook scripts under `.codex/hooks/` via `nix/apps/codex.nix`. `~/.codex/hooks.json` is a writable local file and is not linked by home-manager.
 - **herdr**: multi-agent terminal config + helper scripts under `.config/herdr/` (managed as read-only symlinks; edit in-repo then rebuild). Tab titles come from the [herdr-auto-title](https://github.com/kryptamine/herdr-auto-title) plugin (`herdr.auto-title`), installed at runtime with `herdr plugin install kryptamine/herdr-auto-title --ref v0.8.0 --yes` (needs Herdr 0.8.2+; not a home-manager symlink). Floating scratch shell is [herdr-floax](https://github.com/Tyru5/herdr-floax), installed with `CC=/usr/bin/clang herdr plugin install Tyru5/herdr-floax --ref d6b283110c2e455fb3782595549895a840585e2b --yes` (needs rustc 1.88+; bound to `prefix+m` because `prefix+f` is the workspace picker). In-terminal Chromium is [terminal-browser](https://github.com/zenbu-labs/terminal-browser), installed with `herdr plugin install zenbu-labs/terminal-browser/herdr-plugin --ref v0.9.0 --yes` (binary lands in `~/.local/bin`; bound to `prefix+u`).
 

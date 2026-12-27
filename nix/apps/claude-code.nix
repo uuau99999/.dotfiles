@@ -8,6 +8,8 @@
       source = ../../.claude/CLAUDE_GLOBAL.md;
     };
 
+    ".claude/skills/rex-agent/SKILL.md".source = ../../.claude/skills/rex-agent/SKILL.md;
+
     # 权限审批钩子
     ".claude/hooks/permission-guard.sh" = {
       source = ../../.claude/hooks/permission-guard.sh;

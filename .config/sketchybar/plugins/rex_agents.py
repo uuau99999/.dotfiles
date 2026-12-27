@@ -1107,6 +1107,8 @@ def overview_items(rows, width):
         if status == "未查看":
             status = "完成·未读"
         color = {"运行中": 75, "空闲": 245, "完成": 78, "完成·未读": 78, "出错": 203}.get(status, 221)
+        if status.endswith(("验证失败", "验证中断")):
+            color = 203
         age = f"{minutes // 60}h{minutes % 60:02}m" if minutes >= 60 else duration
         heading = f"{status}  {app}  ·  {session or '—'}  ·  {title}"
         heading = shorten(heading, width - len(age) - 2)
@@ -1122,6 +1124,7 @@ def overview():
     import shutil
     query = ""
     selected = None
+    pending_only = False
     while True:
         warning = ""
         try:
@@ -1132,19 +1135,22 @@ def overview():
         live = {row[0]: row for row in live_rows}
         records = reviews.pending()
         rows = reviews.combine(live_rows, records)
+        if pending_only:
+            rows = [row for row in rows if row[0].startswith("review:")]
         width = max(32, shutil.get_terminal_size().columns - 7)
         items = overview_items(rows, width)
         if selected:
             # Keep the inspected task under the cursor when returning from a tool.
             items.sort(key=lambda item: item.partition("\t")[0] != selected)
-        header = (f"Agent 概览  {len(items)}/{len(rows)}  ·  待验收 {len(records)}{warning}"
+        mode = "仅待验收" if pending_only else "Agent 概览"
+        header = (f"{mode}  {len(items)}/{len(rows)}  ·  待验收 {len(records)}{warning}"
                   "\nEnter 跳转    Ctrl-G Gitu    Ctrl-N Neovim    Ctrl-T 验证"
-                  "\nCtrl-V 验证与变更    Ctrl-X 验收    Ctrl-R 刷新    Esc 关闭")
+                  "\nCtrl-P 切换待验收    Tab 多选    Ctrl-X 验收    Ctrl-V 详情    Ctrl-R 刷新")
         result = subprocess.run([
             "fzf", "--read0", "--ansi", "--layout=reverse", "--no-sort", "--highlight-line",
             "--delimiter=\t", "--with-nth=2..", "--accept-nth=1", "--gap=1",
             "--header", header, "--prompt=搜索任务或消息 › ", "--query", query,
-            "--print-query", "--expect=ctrl-r,ctrl-g,ctrl-n,ctrl-t,ctrl-v,ctrl-x", "--no-multi",
+            "--print-query", "--expect=ctrl-r,ctrl-p,ctrl-g,ctrl-n,ctrl-t,ctrl-v,ctrl-x", "--multi",
         ], input="\0".join(items), text=True, stdout=subprocess.PIPE)
         if result.returncode == 130:
             return None
@@ -1154,21 +1160,26 @@ def overview():
         if len(output) < 2:
             return None
         query, shortcut = output[:2]
-        if shortcut == "ctrl-r":
+        if shortcut in ("ctrl-r", "ctrl-p"):
+            if shortcut == "ctrl-p":
+                pending_only = not pending_only
             selected = None
             continue
-        if len(output) != 3 or not any(row[0] == output[2] for row in rows):
+        keys = list(dict.fromkeys(output[2:]))
+        indexed = {row[0]: row for row in rows}
+        if not keys or any(key not in indexed for key in keys):
             return None
-        selected = key = output[2]
+        selected = key = keys[0]
         record = records.get(key.removeprefix("review:")) if key.startswith("review:") else None
         try:
+            if shortcut == "ctrl-x":
+                reviews.accept_selected(keys, records, indexed)
+                continue
+            if len(keys) != 1:
+                raise ValueError("多选仅支持 Ctrl-X 验收")
             if record and not shortcut and not warning:
                 # A new turn can start while the picker is open.
                 live = {row[0]: row for row in task_rows()}
-            if record and shortcut == "ctrl-x":
-                row = next(row for row in rows if row[0] == key)
-                print(printable("  ".join(row[2:5])))
-                print(printable(record["cwd"] or "目录未知"))
             target = reviews.action(key, record, shortcut, rex, live)
             if target is reviews.checks.OPENED:
                 return None

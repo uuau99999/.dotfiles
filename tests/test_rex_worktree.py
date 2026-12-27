@@ -114,6 +114,51 @@ class WorktreeTests(unittest.TestCase):
         for key, _, _ in self.jobs:
             self.assertTrue((self.root / ".worktrees" / ("feat~ui-" + key) / ".git").exists())
 
+    def test_dispatch_base_preview_and_duplicate(self):
+        dispatch = self.w["dispatch_checkout"]
+        base = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/stable", base)
+        self.git("-c", "user.name=T", "-c", "user.email=t@example.org",
+                 "commit", "-qm", "advance", "--allow-empty")
+        result = {}
+        args = (self.root, "task/foo", "origin/stable", False, result)
+        dispatch(*args, True)
+        self.assertEqual(result["commit"], base)
+        self.assertFalse((self.root / ".worktrees").exists())
+        self.assertFalse((self.home / ".cache").exists())
+        rex = MagicMock(return_value='{"sessions":[]}')
+        with patch.dict(self.w, rex=rex):
+            dispatch(*args, False)
+            for existing in (True, False):
+                with self.assertRaises(ValueError):
+                    dispatch(self.root, "task/foo", None, existing, {}, False)
+        target = self.root / ".worktrees/task~foo"
+        self.assertEqual(result["worktree"], str(target))
+        self.assertNotIn("session_id", result)
+        self.assertEqual(result["label"], "demo repo-task/foo")
+        self.assertEqual(self.git("-C", target, "rev-parse", "HEAD"), base)
+        rex.assert_called_once_with("ls", "--json")
+
+    def test_dispatch_existing_branch_and_remote_ambiguity(self):
+        dispatch = self.w["dispatch_checkout"]
+        self.git("remote", "add", "origin", str(self.home / "unused"))
+        self.git("update-ref", "refs/remotes/origin/feat/demo", "HEAD")
+        self.git("update-ref", "refs/remotes/other/feat/demo", "HEAD")
+        for branch in ("main", "feat/demo", "missing", "../bad"):
+            with self.assertRaises(ValueError):
+                dispatch(self.root, branch, None, True, {}, True)
+        self.git("update-ref", "-d", "refs/remotes/other/feat/demo")
+        for branch, source in (("feature/foo", "refs/heads/feature/foo"),
+                               ("feat/demo", "refs/remotes/origin/feat/demo")):
+            result = {}
+            rex = MagicMock(return_value='{"sessions":[]}')
+            with patch.dict(self.w, rex=rex):
+                dispatch(self.root, branch, None, True, result, False)
+            self.assertEqual(result["source"], source)
+            self.assertEqual(self.git("-C", result["worktree"], "branch", "--show-current"), branch)
+        self.assertEqual(self.git("rev-parse", "--symbolic-full-name", "feat/demo@{u}"),
+                         "refs/remotes/origin/feat/demo")
+
     def test_list_and_checkout_from_subdirectory(self):
         subdir = self.root / "src"
         subdir.mkdir()

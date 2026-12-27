@@ -83,14 +83,14 @@ Applies to `.config/sketchybar/`, `nix/apps/sketchybar.nix` and the Rex listener
 
 ## Pending reviews
 
-- `plugins/rex_reviews.py` keeps a separate queue from unread and recent completions. Capture the local working directory asynchronously on entry to working or blocked. Save one private file per observed transition to done or idle from the same owner, using atomic rename under `~/.local/state/rex/reviews/`.
+- `plugins/rex_reviews.py` keeps a separate queue from unread and recent completions. Capture the local working directory asynchronously on entry to working or blocked. Skip persistence only for complete observations with zero changed files and zero commits. Preserve ordinary unread completions, partial observations and unknown comparisons. Otherwise save one private file per observed transition to done or idle from the same owner, using atomic rename under `~/.local/state/rex/reviews/`.
 - Persist only block ID, app, directory, completion time, duration, status timestamp, optional Git metadata and the latest verification batch metadata. Keep titles, public replies, commands and output out of storage. Clear live associations on owner change, new work or removal without deleting earlier reviews.
 - `plugins/rex_changes.py` samples HEAD, branch, status and dirty path metadata in the review worker. Keep the baseline in memory. Persist only worktree path, branch names, commit IDs, counts, comparison flags and up to 60 relative paths with change labels. Never store file contents, patches or commit messages.
 - Compare net worktree changes against the initial HEAD. Never attribute concurrent edits to a specific agent. Exclude pre-existing dirty paths from line totals, flag observations starting mid-turn, and degrade to a review without totals on errors. Ctrl-V renders saved data without calling Git.
 - `plugins/rex_checks.py` runs only explicitly confirmed checks. Pass argv through a private one-shot local socket. Keep logs in the Verify terminal. Store only labels, directory, start time, elapsed times, statuses, exit codes and active worker PID. Detect interrupted workers. Serialize atomic updates with acceptance. Never recreate an accepted review or write results to another turn in the same pane.
 - Match user presets by primary Git checkout and execute in the selected checkout. Keep custom commands in the original task directory. Never auto-accept a review after verification or execute checks from the listener.
 - Preserve the first seven fields on `tasks.sock`. The optional eighth field identifies a saved turn or its native status timestamp for restart matching. Never attach a newer reply to an older review by block ID alone.
-- Only explicit acceptance removes a file. Keep the queue accessible from `prefix+a` if the listener is offline. Use temporary directories for review tests.
+- Only explicit acceptance removes a file. Show failed and interrupted verification in the overview. Confirm exact review IDs once, reject batches with running checks and recheck every selected record under the verification lock before removing any files. Keep the queue accessible from `prefix+a` if the listener is offline. Use temporary directories for review tests.
 
 ## Layout and transitions
 
@@ -115,7 +115,7 @@ Applies to `.config/sketchybar/`, `nix/apps/sketchybar.nix` and the Rex listener
 - Darwin-only `nix/apps/sketchybar.nix` deploys `plugins/rex_activity.py` as executable `~/.local/bin/rex-activity`.
 - After `linkGeneration`, run its idempotent `--install` via Home Manager to merge local Codex, Claude, Grok and Cursor hooks and register the OpenCode TUI plugin.
 - Use only public assistant text for Cursor and public response events for OpenCode excerpts.
-- Cursor and Grok submit hooks send lifecycle metadata only.
+- Cursor and Grok submit hooks send lifecycle metadata only. Outside Rex, Cursor can receive the shared dispatch instructions on session start and prompt submission without sending activity or reading transcripts.
 - Without native status, match Rex foreground processes and ancestors by executable or private runtime path, never generic agent/node names.
 - Track working and completion by process and hook session, clear on exit.
 - Preserve the Cursor fallback public excerpt across stop for the completion notice and popup.

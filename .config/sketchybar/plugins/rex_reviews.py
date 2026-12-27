@@ -44,6 +44,10 @@ def save(block, app, finished, elapsed, status_time, observation):
                   cwd=cwd)
     summary = changes.summarize(start, finished)
     if summary:
+        if (not summary.get("warning") and summary.get("partial") is False
+                and summary.get("files") == 0 and summary.get("commits") == 0):
+            # Keep the live completion and unread marker without a durable review.
+            return ""
         record["git"] = summary
     try:
         DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -125,6 +129,8 @@ def combine(rows, records):
         verification = checks.summary(record.get("checks"))
         if verification:
             snippet = f"{verification}  ·  {snippet}"
+            if verification.startswith(("验证失败", "验证中断")):
+                status += "·" + verification[:4]
         minutes, seconds = divmod(record["elapsed"], 60)
         review_rows.append(["review:" + key, status, record["app"], (row and row[3]) or label,
                             f"{stamp}  {title}", f"{minutes:02}:{seconds:02}", snippet])
@@ -133,10 +139,37 @@ def combine(rows, records):
     return active + review_rows + resting
 
 
+def accept_selected(keys, records, rows=None):
+    """Confirm the displayed turns once, never an entire block, query or repository."""
+    selected = {}
+    for key in keys:
+        name = key.removeprefix("review:")
+        if not key.startswith("review:") or name not in records:
+            raise ValueError("仅可确认待验收的任务，请用 Ctrl-P 筛选")
+        path = DIRECTORY / (name + ".json")
+        if not path.is_file():
+            raise ValueError("此任务已验收，请刷新")
+        record = json.loads(path.read_text())
+        if len(keys) > 1 and checks.running(record.get("checks", {})):
+            raise ValueError("批量验收包含正在验证的任务，请等验证结束或取消勾选")
+        selected[path] = record
+        heading = rows[key][2:5] if rows else [record["app"]]
+        line = "  ".join([*heading, record["cwd"] or "目录未知", key])
+        print("".join(c if c.isprintable() else " " for c in line))
+        print(changes.summary(record.get("git")) or "Git 变化未知")
+        print(checks.details(record.get("checks")))
+    if input(f"确认验收 {len(selected)} 项任务？输入 y 确认，回车取消 > ").strip().lower() == "y":
+        checks.accept(selected)
+
+
 def action(key, record, shortcut, rex, live):
     bid = record["block"] if record else key
     path = DIRECTORY / (key.removeprefix("review:") + ".json") if record else None
-    if record and shortcut in ("ctrl-t", "ctrl-v", "ctrl-x"):
+    if shortcut == "ctrl-x":
+        if not record:
+            raise ValueError("仅可确认待验收的任务")
+        return accept_selected([key], {key.removeprefix("review:"): record})
+    if record and shortcut in ("ctrl-t", "ctrl-v"):
         # A worker can finish or another picker can accept while fzf is open.
         if not path.is_file():
             raise ValueError("此任务已验收，请刷新")
@@ -147,14 +180,6 @@ def action(key, record, shortcut, rex, live):
         print(checks.details(record.get("checks")))
         print(changes.details(record.get("git")))
         input("按 Enter 返回概览…")
-        return
-    if shortcut == "ctrl-x":
-        if not record:
-            raise ValueError("仅可确认待验收的任务")
-        if record.get("checks"):
-            print(checks.details(record["checks"]))
-        if input("确认验收所选任务？输入 y 确认，回车取消 > ").strip().lower() == "y":
-            checks.accept(path)
         return
     if not shortcut:
         if record and bid in live and live[bid][2] == record["app"]:

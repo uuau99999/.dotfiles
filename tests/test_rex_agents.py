@@ -359,7 +359,7 @@ class Reviews(unittest.TestCase):
                          {"block", "app", "cwd", "finished", "elapsed", "status_time"})
         self.assertNotIn("private answer", path.read_text())
         self.assertNotIn("private title", path.read_text())
-        with patch("builtins.input", side_effect=["", "y"]):
+        with patch("builtins.print"), patch("builtins.input", side_effect=["", "y"]):
             rex.reviews.action(key, record, "ctrl-x", self.cli, {})
             self.assertTrue(path.exists())
             rex.reviews.action(key, record, "ctrl-x", self.cli, {})
@@ -392,7 +392,7 @@ class Reviews(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "切换任务"):
             rex.reviews.action(first, older, "", self.cli, live)
         self.assertEqual(rex.reviews.action(second, newer, "", self.cli, live), "block:1")
-        with patch("builtins.input", return_value="y"):
+        with patch("builtins.print"), patch("builtins.input", return_value="y"):
             rex.reviews.action(first, older, "ctrl-x", self.cli, live)
         self.assertEqual(set(rex.reviews.pending()), {second.removeprefix("review:")})
         self.assertIn("block:1", self.ui.unread)
@@ -440,6 +440,48 @@ class Reviews(unittest.TestCase):
         self.assertIn("app", run.call_args.args[0])
         self.assertFalse(rex.reviews.pending())
 
+    def test_pending_filter_batch_accept_and_cancel(self):
+        first, second, other = [self.finish()[0] for _ in range(3)]
+        live = ["block:2", "运行中", "Codex", "repo", "topic", "00:01", "reply"]
+        multi = f"app\nctrl-x\n{first}\n{second}\n"
+        with patch.object(rex, "task_rows", return_value=[live]), \
+                patch.object(subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0, "app\nctrl-p\n"),
+                    subprocess.CompletedProcess([], 0, multi),
+                    subprocess.CompletedProcess([], 0, multi),
+                    subprocess.CompletedProcess([], 130)]) as run, \
+                patch("builtins.print"), patch("builtins.input", side_effect=["", "y"]):
+            rex.overview()
+        self.assertIn("block:2", run.call_args_list[0].kwargs["input"])
+        for call in run.call_args_list[1:]:
+            self.assertIn("--multi", call.args[0])
+            self.assertIn("app", call.args[0])
+            self.assertNotIn("block:2", call.kwargs["input"])
+        self.assertIn(first, run.call_args_list[2].kwargs["input"])
+        self.assertEqual(list(rex.reviews.pending()), [other[7:]])
+
+    def test_batch_rejects_live_rows_and_changed_verification(self):
+        keys = [self.finish()[0] for _ in range(2)]
+        records = rex.reviews.pending()
+        path = rex.reviews.DIRECTORY / (keys[1][7:] + ".json")
+        batch = dict(started=100, cwd=str(self.cwd), items=[dict(name="Test", state="失败", code=1, seconds=1)])
+
+        def finish_check(prompt):
+            rex.reviews.checks.update(path, batch, first=True)
+            return "y"
+
+        with patch("builtins.print"), patch("builtins.input", side_effect=finish_check) as confirm:
+            with self.assertRaises(ValueError):
+                rex.reviews.accept_selected(keys + ["block:1"], records)
+            confirm.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "结果已变化"):
+                rex.reviews.accept_selected(keys, records)
+            batch.update(pid=os.getpid())
+            rex.reviews.checks.update(path, batch)
+            with self.assertRaisesRegex(ValueError, "正在验证"):
+                rex.reviews.accept_selected(keys, records)
+        self.assertEqual(len(rex.reviews.pending()), 2)
+
     def git(self, *args):
         return subprocess.check_output(["git", "-C", self.cwd, "-c", "user.name=Test",
                                         "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false",
@@ -461,6 +503,23 @@ class Reviews(unittest.TestCase):
         self.state("done")
         key = self.ui.reviews.completed["block:1"].result(timeout=5)
         return rex.reviews.pending()[key]
+
+    def test_unchanged_turn_remains_unread_without_review(self):
+        self.repository()
+        (self.cwd / "existing").write_text("pre-existing change")
+        self.begin_review()
+        self.state("done")
+        self.assertEqual(self.ui.reviews.completed["block:1"].result(timeout=5), "")
+        self.assertFalse(rex.reviews.pending())
+        self.assertEqual(self.rows()[0][1], "未查看")
+        self.begin_review()
+        self.git("commit", "--allow-empty", "-qm", "empty")
+        self.assertEqual(self.end_review()["git"]["commits"], 1)
+        self.begin_review()
+        (self.cwd / "clean").write_text("index only")
+        self.git("add", "clean")
+        (self.cwd / "clean").write_text("start\n")
+        self.assertEqual(self.end_review()["git"]["files"], 1)
 
     def test_commit_staged_unstaged_and_untracked_changes(self):
         self.repository()

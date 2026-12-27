@@ -7,8 +7,8 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
 ## Task titles
 
 - The current agent proposes titles using `.config/rex/title-rule.md`.
-  Home Manager merges a marked section into regular Codex/Grok AGENTS files after linking, skipping symlinks.
-  Claude imports the rule and Cursor receives it via `sessionStart` and `beforeSubmitPrompt` in Rex.
+  Home Manager merges a marked section into regular Codex/Grok/OpenCode AGENTS files after linking, skipping symlinks.
+  Claude imports the rule and Cursor receives it via `sessionStart` and `beforeSubmitPrompt`. Outside Rex, supply instructions without activity reporting.
   Resumed chats skip startup.
   Keep the submit reminder independent of SketchyBar availability and never override other hook decisions.
   Never send transcripts to another model.
@@ -37,7 +37,7 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
   Keep those two IDs first, followed by older live IDs in most recently used order.
   `prefix+f` uses fzf’s default bottom prompt and lists recent sessions first from the bottom, then unvisited sessions in Rex order, with the current session last.
   `prefix+l` toggles the first two IDs when both sessions exist, otherwise uses `focus_history.reverse` excluding the current session.
-- Session names use the repo `basename` with no `tr . _`. New sessions start a plain shell in the selected directory.
+- Session names use the repo `basename` with no `tr . _`. Picker sessions start a plain shell in the selected directory. Dispatch starts the agent directly.
 - `pick_git_session` remains in `init.lua` unbound, for rollback to Rex's native palette.
 - Switching the visible session from the script requires Remote Control in Rex Settings > General.
 
@@ -47,6 +47,13 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
 - Deploy `.config/rex/ai` as `~/.local/bin/ai`. Enter opens a tab. Ctrl-R delegates resume to supported clients. Use fixed client arguments and preserve the client's permissions. Outside Rex a regular single launch replaces the CLI with the client. Never run a real agent for a launcher test. Use `tests/test_rex_launch.py` and isolated stub executables.
 - Tab selects multiple clients for Enter. Ctrl-W also isolates a single client. Keep split and resume single-client only. `ai parallel TOPIC CLIENT ...` appends each client key for multiple selections. `ai CLIENT --worktree BRANCH` uses the exact new branch name.
 - Load the adjacent `rex-worktree` helper only for isolated launches. Resolve all executables, preview flat paths and the invoking checkout's HEAD, require confirmation and revalidate the batch before creation. Finish every checkout before opening agent tabs. Never copy local changes, invoke Init or forward the task name as a prompt. Preserve partial work. Focus the first session via the shared switcher. Test with temporary Git repositories and stub clients.
+
+## Agent dispatch
+
+- `ai dispatch CLIENT` with either `--branch NAME` or `--session LABEL` is the noninteractive handoff described in `title-rule.md`. Only dispatch work explicitly delegated by the user. Use a minimal task from stdin, preserve native permission checks and leave the caller's session in focus.
+- Use `--dry-run` to preview. Resolve an exact base commit or an unused existing branch. Keep creation separate from the interactive panel's checkout reuse. Never force, fetch, run Init, select a visible session or retry automatically.
+- Always use `rex new` and the initial window's first block ID. Never reuse a session or add a second tab for dispatch. Cache only branch mode sessions by worktree. Session mode shares files and requires no repository. Reject duplicate labels. Claude alone accepts `--agent NAME` for a named role. See [client rules](../../docs/agents/clients.md) for the Claude skill. Send task text through a private one-shot local socket only to the returned Rex block. Never send keystrokes to an existing terminal. Keep prompt text out of saved Rex commands, receipts and review metadata. The client receives an initial prompt via argv. A launch receipt does not imply task completion.
+- Exercise with fake clients, temporary repositories and an isolated Rex server. Check exact block IDs, unchanged focus and failure recovery.
 
 ## Worktrees
 
@@ -70,7 +77,7 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
 
 - `prefix+a` opens a fresh `agent-overview` layer via `tmux-sessionizer --rex-overview`.
   Use two-line fzf records with full hidden block IDs.
-  Hide ordinary idle and completed rows after 30 minutes only in this view. Keep pending reviews until explicit Ctrl-X confirmation. Reading and accepting are independent.
+  Hide ordinary idle and completed rows after 30 minutes only in this view. Keep pending reviews until explicit Ctrl-X confirmation. Reading and accepting are independent. Ctrl-P toggles pending-only mode. Tab marks exact turns for Ctrl-X. Reject mixed batches and keep other actions single-select. Preserve the query across refresh and filter changes.
   Ctrl-G and Ctrl-N open Gitu and Neovim in the recorded directory. Return to the overview and preserve the query after those tools exit.
   Ctrl-T offers named presets from `~/.config/rex/worktree-checks.json` and custom argv. Confirm before launching a Verify tab in the invoking Rex session. Run presets at the actual worktree root using the primary path for configuration only. Custom commands use the task directory. Close the picker on launch.
   Ctrl-V displays the latest verification results and the saved worktree comparison for a pending review, even offline. Keep the latest public message alongside the compact Git summary.

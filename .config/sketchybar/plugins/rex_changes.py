@@ -95,8 +95,9 @@ def summarize(start, finished):
                 removed += int(minus)
                 paths[name] = f"+{plus} -{minus}"
         for name, (fields, _) in after.items():
-            if name not in before and fields[0] in ("?", "u"):
-                paths.setdefault(name, "未跟踪" if fields[0] == "?" else "冲突")
+            if name not in before:
+                # A staged edit can be undone in the working tree, hiding it from diff HEAD.
+                paths.setdefault(name, {"?": "未跟踪", "u": "冲突"}.get(fields[0], "索引或工作区变化"))
         return dict(result, commits=commits, added=added, removed=removed, files=len(paths),
                     uncertain=uncertain, paths=list(paths.items())[:MAX_PATHS])
     except GIT_ERRORS:

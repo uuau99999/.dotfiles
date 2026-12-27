@@ -62,7 +62,7 @@ def exclude_checkout(root, target):
             stream.write(("\n" + pattern + "\n").encode())
 
 
-def checkout(cwd, root, paths, refs, ref, new_branch=None, *, preview=False):
+def checkout(cwd, root, paths, refs, ref, new_branch=None, *, preview=False, start_commit=None):
     if ref not in refs and new_branch is None:
         raise ValueError("Branch no longer exists. Reopen the picker.")
     remote = ref.startswith("refs/remotes/")
@@ -108,7 +108,7 @@ def checkout(cwd, root, paths, refs, ref, new_branch=None, *, preview=False):
             return target
         args = ["worktree", "add"]
         if new_branch:
-            args += ["--no-track", "-b", name, str(target), base]
+            args += ["--no-track", "-b", name, str(target), start_commit or base]
         elif local in refs:
             args += [str(target), name]
         else:
@@ -181,6 +181,41 @@ def open_session(target, label, command=None):
         rex("window", "new", "-s", sid, "Init", "--cwd", str(target), "--keep-open",
             "--shell=none", "--json", "--", *command)
     return sid, label
+
+
+def dispatch_checkout(cwd, branch, base, existing, result, dry_run):
+    """Resolve a fresh checkout without guessing a remote or reusing a busy path."""
+    root, paths, refs = branches(cwd)
+    local = "refs/heads/" + branch
+    git(cwd, "check-ref-format", local)
+    if branch.startswith("-") or root.name.startswith("-") or local in paths:
+        raise ValueError("分支名或项目名无效，或该分支已被工作树占用")
+    if existing:
+        candidates = [local] if local in refs else [
+            ref for ref in refs if ref.startswith("refs/remotes/") and ref.split("/", 3)[3] == branch]
+    elif base and base != "HEAD":
+        candidates = [ref for ref in ("refs/heads/" + base, "refs/remotes/" + base)
+                      if ref in refs]
+    else:
+        candidates = ["HEAD"]
+    if len(candidates) != 1:
+        raise ValueError("无法唯一确定分支，请检查本地分支和远端跟踪分支")
+    source = candidates[0]
+    commit = git(cwd, "rev-parse", "--verify", source + "^{commit}")
+    args = (cwd, root, paths, refs, commit if source == "HEAD" else source,
+            None if existing else branch)
+    target = checkout(*args, preview=True)
+    label = f"{root.name}-{branch}"
+    result.update(branch=branch, source=source, commit=commit, worktree=str(target), label=label)
+    if dry_run:
+        return
+    live = sessions()
+    if cached_id(target) in live or label in live.values():
+        raise ValueError("该路径或名称仍有关联的 Rex 会话")
+    result["stage"] = "checkout"
+    checkout(*args, start_commit=commit)
+    if git(target, "rev-parse", "HEAD") != commit:
+        raise ValueError("检出期间分支已变化，未启动 Agent")
 
 
 def launch_agents(cwd, jobs):

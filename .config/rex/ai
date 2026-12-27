@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Launch local agents in the current directory or independent Rex worktrees."""
 import argparse
+import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -63,9 +65,16 @@ def launch(key, cwd, origin, split, resume):
                     "--", *command], stdout=subprocess.DEVNULL, check=True)
 
 
-def isolated(cwd, keys, topic=None):
+def worktree_api():
     # Load the adjacent Home Manager helper only on the worktree path.
     import runpy
+    if not shutil.which("rex"):
+        bundled = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS"
+        os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + bundled
+    return runpy.run_path(str(Path(__file__).with_name("rex-worktree")))
+
+
+def isolated(cwd, keys, topic=None):
     if len(set(keys)) != len(keys):
         raise ValueError("请为每个工作树选择不同的客户端")
     executables = [client_command(key)[0] for key in keys]
@@ -77,10 +86,7 @@ def isolated(cwd, keys, topic=None):
         raise ValueError("任务名不能为空")
     jobs = [(key, topic if len(keys) == 1 else f"{topic}-{key}", exe)
             for key, exe in zip(keys, executables)]
-    if not shutil.which("rex"):
-        bundled = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS"
-        os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + bundled
-    worktree = runpy.run_path(str(Path(__file__).with_name("rex-worktree")))
+    worktree = worktree_api()
     selected = worktree["launch_agents"](cwd, jobs)
     if selected:
         switcher = Path.home() / ".config/tmux/tmux-sessionizer"
@@ -90,15 +96,131 @@ def isolated(cwd, keys, topic=None):
             raise ValueError("Agent 已启动，切换失败。请用 prefix+f 进入会话。") from exc
 
 
+def receive_task(address):
+    """Run only in the newly created block. Restoring an old tab cannot replay a task."""
+    import socket
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(10)
+        client.connect(address)
+        client.sendall((os.environ["REX_BLOCK"] + "\n").encode())
+        with client.makefile("r", encoding="utf-8") as stream:
+            key, exe, task, search, agent = json.load(stream)
+        os.environ["PATH"] = search
+        argv = [exe]
+        if key == "claude" and agent:
+            argv.extend(["--agent", agent])
+        argv.extend(["--prompt=" + task] if key == "opencode" else ["--", task])
+        client.sendall(b"ready\n")
+        try:
+            os.execv(exe, argv)
+        except OSError:
+            client.sendall(b"error")
+            raise
+
+
+def send_task(rex, result, exe, task):
+    # Keep the task out of Rex's saved command, session labels and automation output.
+    import socket
+    import tempfile
+    with tempfile.TemporaryDirectory(dir="/tmp") as temp, socket.socket(socket.AF_UNIX) as server:
+        address = temp + "/dispatch.sock"
+        server.bind(address)
+        server.listen(1)
+        server.settimeout(10)
+        # Dispatch always owns the initial block of a fresh session, even in a shared directory.
+        session = json.loads(rex("new", result["label"], "--cwd", result["cwd"],
+                                 "--shell=none", "--json", "--", sys.executable, "-B",
+                                 str(Path(__file__).resolve()), "_receive", address))
+        result["session_id"] = session["session_id"]
+        tab = session["initial_windows"][0]
+        result.update(window_id=tab["window_id"], block_id=tab["block_ids"][0], stage="handoff")
+        with server.accept()[0] as worker:
+            worker.settimeout(5)
+            with worker.makefile("rb") as stream:
+                if stream.readline(256) != (result["block_id"] + "\n").encode():
+                    raise ValueError("Rex 终端不匹配，未发送任务")
+            worker.sendall(json.dumps([result["client"], exe, task, os.environ["PATH"],
+                                       result.get("agent")]).encode())
+            worker.shutdown(socket.SHUT_WR)
+            # Python sockets close on exec. An exec failure sends an explicit error.
+            with worker.makefile("rb") as stream:
+                if stream.readline(16) != b"ready\n" or stream.read(1):
+                    raise ValueError("目标客户端启动失败")
+
+
+def dispatch(argv):
+    parser = argparse.ArgumentParser(prog="ai dispatch", description=(
+        "Launch an agent in a new Rex session without switching focus. Read one UTF-8 task "
+        "from stdin and print a JSON receipt. Only use for explicitly requested delegation."))
+    parser.add_argument("client", choices=CLIENTS)
+    parser.add_argument("--repo", type=Path, default=Path.cwd())
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--branch", help="Create a separate worktree for this branch")
+    target.add_argument("--session", help="New Rex session label, sharing the current directory without Git changes")
+    parser.add_argument("--agent", help="Claude Code subagent name, including plugin-scoped names")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--base", help="Start a new branch at HEAD (default) or a local/remote-tracking branch")
+    source.add_argument("--existing", action="store_true", help="Check out an unused local or unique remote branch")
+    parser.add_argument("--dry-run", action="store_true", help="Preview without reading stdin or creating resources")
+    args = parser.parse_args(argv)
+    result = dict(ok=False, stage="preflight", client=args.client)
+    try:
+        if args.agent is not None:
+            if args.client != "claude" or not re.fullmatch(r"[\w][\w.-]*(?::[\w][\w.-]*)*", args.agent):
+                raise ValueError("--agent 仅支持 Claude 的子 Agent 名称")
+            result["agent"] = args.agent
+        cwd = args.repo.resolve()
+        if args.session is not None:
+            if args.base is not None or args.existing:
+                raise ValueError("--base 和 --existing 需要配合 --branch 使用")
+            if (not args.session.strip() or not args.session.isprintable()
+                    or args.session.startswith("-") or not cwd.is_dir()):
+                raise ValueError("Rex 会话名或工作目录无效")
+            result.update(label=args.session, cwd=str(cwd))
+        exe = client_command(args.client)[0]
+        if not args.dry_run:
+            if sys.stdin.isatty():
+                raise ValueError("请通过标准输入提供任务说明")
+            raw = sys.stdin.buffer.read(32769)
+            task = raw.decode("utf-8").strip()
+            if len(raw) > 32768 or not task or b"\0" in raw:
+                raise ValueError("任务不能为空、包含 NUL 或超过 32 KiB")
+        api = worktree_api()
+        if args.session is None:
+            api["dispatch_checkout"](cwd, args.branch, args.base, args.existing, result, args.dry_run)
+            result["cwd"] = result["worktree"]
+        elif not args.dry_run and args.session in api["sessions"]().values():
+            raise ValueError("Rex 会话名已被占用，请选择其他名称")
+        if not args.dry_run:
+            result["stage"] = "session"
+            send_task(api["rex"], result, exe, task)
+            if args.session is None:
+                try:
+                    api["session_file"](Path(result["worktree"])).write_text(result["session_id"] + "\n")
+                except OSError:
+                    result["warning"] = "Agent 已启动，但工作树会话关联保存失败"
+        result.update(ok=True, stage="preview" if args.dry_run else "launched")
+    except (OSError, ValueError, subprocess.SubprocessError, KeyError, IndexError) as exc:
+        result["error"] = str(exc)
+    print(json.dumps(result, ensure_ascii=False))
+    if not result["ok"]:
+        raise SystemExit(1)
+
+
 def main(argv):
     cwd = Path.cwd()
+    if argv[:1] == ["dispatch"]:
+        return dispatch(argv[1:])
+    if len(argv) == 2 and argv[0] == "_receive":
+        return receive_task(argv[1])
     if argv[:1] == ["parallel"]:
         parser = argparse.ArgumentParser(prog="ai parallel", description=__doc__)
         parser.add_argument("topic")
         parser.add_argument("clients", nargs="+", choices=CLIENTS)
         args = parser.parse_args(argv[1:])
         return isolated(cwd, args.clients, args.topic)
-    parser = argparse.ArgumentParser(description=__doc__, epilog="ai parallel TOPIC CLIENT CLIENT ...")
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "ai parallel TOPIC CLIENT CLIENT ... | ai dispatch CLIENT (--branch BRANCH | --session LABEL) < task.txt"))
     parser.add_argument("client", nargs="?", choices=["new", *CLIENTS])
     clients = parser.add_mutually_exclusive_group()
     for key in CLIENTS:

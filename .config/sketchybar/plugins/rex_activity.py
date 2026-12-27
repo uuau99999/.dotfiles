@@ -156,12 +156,13 @@ def cursor_title_context(data):
     except (OSError, UnicodeError):
         return
     if rule:
-        return {"additional_context": "Rex terminal: REX_BLOCK is set. " + rule}
+        prefix = "Rex terminal: REX_BLOCK is set. " if os.getenv("REX_BLOCK") else ""
+        return {"additional_context": prefix + rule}
 
 
 def report(app):
     block = os.getenv("REX_BLOCK")
-    if not block or (app != "Cursor" and not os.path.exists(SOCK)):
+    if app != "Cursor" and (not block or not os.path.exists(SOCK)):
         return
     data = json.load(sys.stdin)
     # Grok also discovers Claude and Cursor hooks. Only its own entry reports.
@@ -170,6 +171,8 @@ def report(app):
     event = data.get("hook_event_name") or data.get("hookEventName")
     session = data.get("session_id") or data.get("sessionId") or data.get("conversation_id")
     if app == "Cursor":
+        if not block and event not in ("sessionStart", "beforeSubmitPrompt"):
+            return
         # A child may inherit REX_BLOCK but has its own conversation and
         # cannot own the parent's timer. Some CLI hooks omit transcript_path.
         path = data.get("transcript_path") or data.get("transcriptPath")
@@ -183,7 +186,8 @@ def report(app):
             return
         if event not in CURSOR:
             return
-        if event == "sessionStart":
+        # Outside Rex only supply the shared CLI instructions. Never report activity.
+        if event == "sessionStart" or not block:
             return cursor_title_context(data)
         event = CURSOR[event]
     if app == "Grok":

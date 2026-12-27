@@ -97,9 +97,13 @@ def locked(path):
         yield
 
 
-def accept(path):
-    with locked(path):
-        path.unlink(missing_ok=True)
+def accept(selected):
+    with locked(next(iter(selected))):
+        for path, expected in selected.items():
+            if not path.is_file() or json.loads(path.read_text()) != expected:
+                raise ValueError("任务或验证结果已变化，请刷新后重新确认")
+        for path in selected:
+            path.unlink()
 
 
 def running(batch):

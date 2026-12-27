@@ -56,7 +56,7 @@ cd ~/.dotfiles && stow .
 │   ├── yazi/
 │   ├── zsh/                   # writable ~/.zshrc template (sources HM file)
 │   └── starship.toml
-├── .claude/                   # CLAUDE.md + hooks deployed via claude-code.nix;
+├── .claude/                   # CLAUDE.md, rex-agent skill and hooks via claude-code.nix
 │                              # settings.json is a local writable file, not home.file
 │   ├── CLAUDE_GLOBAL.md       # → ~/.claude/CLAUDE.md (global agent rules)
 │   ├── CLAUDE.md              # Project-local rules for this repo only
@@ -95,7 +95,7 @@ cd ~/.dotfiles && stow .
 | tmux + helper scripts | `nix/apps/tmux.nix` → `.config/tmux/` |
 | Git + delta | `nix/apps/git.nix` (`git lg` graph log alias) |
 | gitu (TUI git) | flake input `gitu` → `home.packages` via `gituPackage` |
-| Claude Code | `nix/apps/claude-code.nix` → `~/.claude/CLAUDE.md` + hooks; `settings.json` is not a `home.file` |
+| Claude Code | `nix/apps/claude-code.nix` → `~/.claude/CLAUDE.md`, `~/.claude/skills/rex-agent/SKILL.md` and hooks. `settings.json` is not a `home.file` |
 | Codex hook scripts | `nix/apps/codex.nix` → `~/.codex/hooks/*.py`; `hooks.json` is not a `home.file` |
 | herdr | `nix/apps/herdr.nix` → `.config/herdr/` (GitHub plugins stay in `~/.config/herdr/plugins/`, not HM) |
 | Rex | `nix/apps/rex.nix` → `.config/rex/init.lua`, `title-rule.md` and executables `~/.local/bin/ai`, `~/.local/bin/rex-title` and `~/.local/bin/rex-worktree` |
