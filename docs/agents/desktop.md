@@ -22,4 +22,12 @@
 
 - Validate: `spaceman config-check "$HOME/Library/Application Support/Spaceman/config.toml"`
 
+### CursorUIViewService monitor
+
+- `nix/apps/spaceman.nix` runs `.config/spaceman/cursor_ui_monitor.py --apply` as a per-user LaunchAgent at load and every 1,800 seconds. Without the flag the script only prints a diagnostic.
+- Count all CoreGraphics records owned by the exact launchd PID, including offscreen windows. Verify the UID and Apple executable path. Do not target the Cursor editor or match process names by substring.
+- Above 1,000 records, poll HID idle time every minute within this cycle. Require at least 300 idle seconds and recheck count, identity and idle time before TERM and any KILL fallback after three seconds. Start the registered job if necessary and verify its replacement. Fail closed on probe errors.
+- Logs rotate at 1 MiB with three backups under `~/Library/Logs/cursor-ui-monitor.log`. Never log window titles or input data.
+- Run `python3 -B -m unittest discover -s tests -p 'test_cursor_ui_monitor.py'` and the read-only command in the README. Use mocks for restart paths.
+
 For workspace indicators see [SketchyBar](sketchybar.md). Hammerspoon reloads on Lua saves via its path watcher.

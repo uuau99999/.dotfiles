@@ -107,7 +107,7 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 │   ├── rex/                     # Rex config, worktree and title helpers, agent rule
 │   ├── sesh/                    # sesh session picker
 │   ├── sketchybar/              # Status bar items/plugins/helper
-│   ├── spaceman/                # Spaceman config.toml template
+│   ├── spaceman/                # Spaceman template and text input service monitor
 │   ├── ghostty/ kitty/ wezterm/ alacritty/
 │   ├── yazi/                    # File manager
 │   ├── zsh/                     # Writable ~/.zshrc template (sources HM file)
@@ -197,6 +197,14 @@ The active capsule stays 420 points wide. It trims introductory phrases and repe
 - When the last active task finishes, a three-second notification shows its title and right-aligned elapsed time, or a count for simultaneous completions. The dashboard keeps the latest completion for each of the three most recently finished panes. Starting a new task or waiting for input removes the previous completion for that pane. Only finishing the new task adds it back. Elapsed times share a right-aligned column. Hover a record to give its title more space and show the latest Cursor excerpt when available. Click to return to its original pane if still available. The completion checkmark and idle counts share a dark capsule. Counts fade in as the completion label contracts.
 
 Rex must be running and report program status. The widget never starts the Rex server.
+
+### Slow Spaceman switches on macOS
+
+After a Darwin rebuild, the user LaunchAgent `local.dotfiles.cursor-ui-monitor` checks Apple's CursorUIViewService at login and every 30 minutes. Above 1,000 window records it waits for five minutes without keyboard or pointer input, then rechecks before restarting the service. This may interrupt unfinished text composition. It leaves the Cursor editor and Spaceman running.
+
+- Read-only check from the repository root: `python3 -B .config/spaceman/cursor_ui_monitor.py`
+- Check the deployed job: `launchctl list local.dotfiles.cursor-ui-monitor`
+- Inspect checks, deferrals and restart results: `tail -n 30 ~/Library/Logs/cursor-ui-monitor.log` (1 MiB per file, three backups).
 
 ### Hammerspoon app launchers
 

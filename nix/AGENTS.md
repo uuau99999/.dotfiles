@@ -51,7 +51,7 @@ cd ~/.dotfiles && stow .
 │   ├── rex/
 │   ├── sesh/
 │   ├── sketchybar/
-│   ├── spaceman/              # Spaceman config.toml template
+│   ├── spaceman/              # Spaceman template and text input service monitor
 │   ├── ghostty/ kitty/ wezterm/ alacritty/
 │   ├── yazi/
 │   ├── zsh/                   # writable ~/.zshrc template (sources HM file)
@@ -102,6 +102,7 @@ cd ~/.dotfiles && stow .
 | sesh | `nix/apps/sesh.nix` → `.config/sesh/` |
 | Hammerspoon | `nix/apps/hammerspoon.nix` → `.hammerspoon/` |
 | Spaceman | Homebrew cask `anomaly-spaceman` in `darwin.nix`; `nix/apps/spaceman.nix` seeds writable `~/Library/Application Support/Spaceman/config.toml` from `.config/spaceman/config.toml` |
+| CursorUIViewService monitor | Darwin-only user LaunchAgent in `nix/apps/spaceman.nix` runs `.config/spaceman/cursor_ui_monitor.py` with Nix Python. See the desktop guide for checks and idle restart safeguards. |
 | SketchyBar | `nix/apps/sketchybar.nix` → `.config/sketchybar/` and `~/Library/Fonts/DotfilesIcons.ttf` from the prebuilt local asset via `nix/programs/sketchybar.nix` |
 | Terminals (ghostty/kitty/wezterm) | `home.nix` `home.file` |
 | OpenMono Nerd (terminal font) | `nix/programs/openmono-nerd.nix` → `home.packages`; macOS copy to `~/Library/Fonts` in `nix/apps/fonts.nix` |
