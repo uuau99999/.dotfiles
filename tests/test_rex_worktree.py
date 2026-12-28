@@ -400,6 +400,41 @@ class WorktreeTests(unittest.TestCase):
                                         str(self.root), "--keep-open", "--shell=none", "--json",
                                         "--", "pnpm", "install")
 
+    def select_branch(self, cwd, ref, action=""):
+        selection = subprocess.CompletedProcess(["fzf"], 0, f"\n{action}\n0\tselected\n")
+        with patch.dict(self.w, pick_branch=MagicMock(return_value=([ref], selection))):
+            return self.w["panel"](cwd)
+
+    def test_enter_current_checkout_keeps_invoking_session(self):
+        self.git("branch", "-m", "master")
+        subdir = self.root / "src"
+        subdir.mkdir()
+        linked = self.root / ".worktrees/feature~foo"
+        with patch.dict(self.w, open_session=MagicMock(side_effect=AssertionError)):
+            self.assertIsNone(self.select_branch(subdir, "refs/heads/master"))
+            self.assertFalse(linked.parent.exists())
+            self.git("worktree", "add", "-q", str(linked), "feature/foo")
+            cache = self.w["session_file"](linked)
+            cache.write_text("session:other\n")
+            self.assertIsNone(self.select_branch(linked, "refs/heads/feature/foo"))
+            self.assertEqual(cache.read_text(), "session:other\n")
+
+        # The primary checkout contains the linked directory but is a different worktree.
+        switch = MagicMock(return_value=("session:main", "demo repo-master"))
+        with patch.dict(self.w, open_session=switch):
+            self.assertEqual(self.select_branch(linked, "refs/heads/master"), switch.return_value)
+            switch.assert_called_once_with(self.root, "demo repo-master", None)
+
+    def test_init_current_checkout_uses_invoking_session(self):
+        rex = MagicMock()
+        with patch.dict(os.environ, REX_LAUNCH_SOURCE="session:caller"), \
+                patch.dict(self.w, rex=rex, init_command=MagicMock(return_value=["pnpm", "install"]),
+                           open_session=MagicMock(side_effect=AssertionError)):
+            self.assertIsNone(self.select_branch(self.root, "refs/heads/main", "tab"))
+        rex.assert_called_once_with("window", "new", "-s", "session:caller", "Init", "--cwd",
+                                    str(self.root), "--keep-open", "--shell=none", "--json",
+                                    "--", "pnpm", "install")
+
     def test_refresh_and_cancel_cleanup_keep_query(self):
         target = Path(self.run_helper("refs/heads/feature/foo").split("\t")[0])
         real_run = subprocess.run

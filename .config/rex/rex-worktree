@@ -171,6 +171,11 @@ def cached_id(target):
         return ""
 
 
+def open_init_window(sid, target, command):
+    rex("window", "new", "-s", sid, "Init", "--cwd", str(target), "--keep-open",
+        "--shell=none", "--json", "--", *command)
+
+
 def open_session(target, label, command=None):
     if label.startswith("-"):
         raise ValueError("Rex 会话名不能以 - 开头")
@@ -179,8 +184,7 @@ def open_session(target, label, command=None):
         sid = json.loads(rex("new", label, "--cwd", str(target), "--json"))["session_id"]
         session_file(target).write_text(sid + "\n")
     if command:
-        rex("window", "new", "-s", sid, "Init", "--cwd", str(target), "--keep-open",
-            "--shell=none", "--json", "--", *command)
+        open_init_window(sid, target, command)
     return sid, label
 
 
@@ -550,6 +554,14 @@ def panel(cwd):
             directory, label = checkout(cwd, *fresh, ref, new)
             if command and directory != planned:
                 raise ValueError("初始化路径已变化，请重新确认")
+            # Linked worktrees can be nested under the primary checkout.
+            if not new and directory.samefile(git(cwd, "rev-parse", "--show-toplevel")):
+                if command:
+                    source = os.getenv("REX_LAUNCH_SOURCE")
+                    if not source:
+                        raise ValueError("无法确定当前 Rex 会话，请在 Rex 中打开面板")
+                    open_init_window(source, directory, command)
+                return
             return open_session(directory, label, command)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             print(printable(exc))

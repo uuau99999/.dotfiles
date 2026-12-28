@@ -274,7 +274,7 @@ Press **Ctrl+Q**, release both keys, then press a letter. Enable **Remote Contro
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
 | `prefix + d` | Jump to the newest unopened completion outside the current pane |
 | `prefix + f` | Pick an existing Rex session with fzf and preview |
-| `prefix + w` | Manage worktrees, Git branches and their Rex sessions |
+| `prefix + w` | Manage branches and worktrees. Enter on the current checkout (●) keeps the current Rex session |
 | `prefix + p` | Open the Git sessionizer floating layer (`tmux-sessionizer --rex`) with Remote Control |
 | `prefix + g` | Toggle the session's gitu floating pane |
 | `prefix + n` | Toggle the session's Neovim floating pane |

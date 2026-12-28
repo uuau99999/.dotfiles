@@ -262,7 +262,7 @@ if [[ "$rex_mode" -eq 1 ]]; then
       session_id="$target_session"
       label="$target_label"
     elif [[ "$task_mode" == worktrees ]]; then
-      selected="$(python3 "$HOME/.local/bin/rex-worktree" --panel)" ||
+      selected="$(REX_LAUNCH_SOURCE="$source_id" python3 "$HOME/.local/bin/rex-worktree" --panel)" ||
         pause_and_fail "Worktree 面板启动失败，请检查当前 Git 仓库。"
       [[ -n "$selected" ]] || return 0
       session_id="${selected%%$'\t'*}"

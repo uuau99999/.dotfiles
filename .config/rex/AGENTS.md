@@ -69,7 +69,8 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
   Use a fresh `worktree-manager` layer and `tmux-sessionizer --rex-worktrees`. Reserve stdout for the session ID and label so the shared switcher updates history on success.
   Render the branch list before running status checks. Use a single fzf load event with reload-sync, tracking and fixed row order. The private temporary input contains only paths and refs for this invocation. Never reuse it across opens or Ctrl-R. Revalidate the selected checkout before acting.
   Put existing worktrees first. Resolve listener task IDs to live Rex foreground directories and prefer the deepest matching checkout. Keep Git usable without the listener.
-  Enter opens, Ctrl-N branches from the selected ref, Ctrl-G runs Gitu, Ctrl-R refreshes with the query intact. Ctrl-I (Tab) previews the target and argv from user input or `~/.config/rex/worktree-init.json`. Require confirmation before running in a separate Init window.
+  Compare the verified destination with the invoking Git toplevel. On the same checkout, Enter closes the picker without consulting the session cache or emitting a switch target. Confirmed initialization opens only an Init window in `REX_LAUNCH_SOURCE`.
+  Enter opens other checkouts, Ctrl-N branches from the selected ref, Ctrl-G runs Gitu, Ctrl-R refreshes with the query intact. Ctrl-I (Tab) previews the target and argv from user input or `~/.config/rex/worktree-init.json`. Require confirmation before running in a separate Init window.
   Ctrl-D requires the exact branch name. Recheck checkout identity, cached sessions, live Rex terminal directories, ignored and untracked files, Git changes and remote reachability. Fail closed on unknown state. Protect primary, current, detached and locked checkouts. Keep branches and sessions intact.
   Deploy `.config/rex/rex-worktree` via `nix/apps/rex.nix`.
   List local and remote-tracking refs without fetching.

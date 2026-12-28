@@ -253,10 +253,10 @@ Press `Ctrl+q`, then `w`, or run **Git: Manage Worktrees** in the Rex palette. E
 
 | Key | Action |
 | --- | --- |
-| Enter | Open the checkout or create it, then switch to its Rex session |
+| Enter | On the current checkout (●), close the panel and stay in the same tab. For other branches, open or create the checkout and switch to its Rex session |
 | Ctrl+N | Name a new local branch based on the selected commit and open its worktree |
 | Ctrl+G | Run Gitu in the selected checkout and return to the panel on exit |
-| Ctrl+I / Tab | Review the target and initialization command, then type `yes` to open the checkout and run it in a separate Init tab |
+| Ctrl+I / Tab | Review the target and command, then type `yes` to run it in a separate Init tab. The current checkout uses the invoking session |
 | Ctrl+D | Type the full local branch name to remove its worktree and keep the branch |
 | Ctrl+R / Esc | Refresh with the current query / close |
 
@@ -264,7 +264,9 @@ Initialization is opt-in. Enter a command when prompted or save an argument list
 
 Cleanup protects the primary and current checkout, detached HEADs, locked worktrees, uncommitted changes, untracked and ignored files (including local `.env` files), and commits missing from the tracked remote branch or all known remote refs when no remote upstream is configured. Close the linked Rex session and leave the directory in other Rex terminals first. Unknown terminal state blocks removal. These checks cover Rex, so check other apps separately.
 
-For example, picking `feature/login` from anywhere in `app` opens a shell in `app/.worktrees/feature~login` and switches to `app-feature/login`. New worktrees are direct children of the primary checkout’s `.worktrees` directory. Each slash becomes `~` in the directory name only. Git forbids `~` in branch names. A remote-only branch creates a local tracking branch. A conflicting upstream stops the operation. Already checked out branches use their existing directory, including the main checkout. Repeating a selection reuses the matching session created by this action while it remains open under the same label.
+For example, picking `feature/login` from the main checkout of `app` opens a shell in `app/.worktrees/feature~login` and switches to `app-feature/login`. New worktrees are direct children of the primary checkout’s `.worktrees` directory. Each slash becomes `~` in the directory name only. Git forbids `~` in branch names. A remote-only branch creates a local tracking branch. A conflicting upstream stops the operation.
+
+Already checked out branches use their existing directory, including the main checkout. Selecting the current checkout from any subdirectory keeps your session regardless of its name or cached ID and leaves `prefix+l` history unchanged. When switching to another checkout, Rex reuses the cached session if it is still open under the expected label.
 
 New checkout paths are ignored locally via Git's `info/exclude` when needed. The helper leaves tracked ignore files alone. It never forces a checkout or overwrites an occupied destination. Session IDs are cached by checkout path in `~/.cache/rex-worktrees/`.
 
