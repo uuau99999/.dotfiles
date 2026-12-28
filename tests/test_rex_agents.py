@@ -1,5 +1,6 @@
 """Run with python3 -B -m unittest discover -s tests."""
 from concurrent.futures import Future
+import io
 import json
 import os
 from pathlib import Path
@@ -316,6 +317,8 @@ class Reviews(unittest.TestCase):
         self.cwd = home / "app with spaces"
         self.cwd.mkdir()
         stack.enter_context(patch.object(rex.reviews, "DIRECTORY", home / "reviews"))
+        stack.enter_context(patch.object(rex.dispatch, "ROOT", home / "dispatch"))
+        stack.enter_context(patch.object(rex.dispatch, "SOCKET", home / "tasks.sock"))
         self.config = home / "worktree-checks.json"
         stack.enter_context(patch.object(rex.reviews.checks, "CONFIG", self.config))
         stack.enter_context(patch.dict(os.environ, REX_BLOCK=""))
@@ -330,17 +333,262 @@ class Reviews(unittest.TestCase):
         self.ui.records["block:1"] = {"": dict(app="Codex", state=state, owner={"pid": pid}, **fields)}
         self.ui.refresh("block:1")
 
+    def mark(self, row=None):
+        row = row or next(self.ui.task_rows())
+        return self.ui.reviews.request(row[0], row[8], self.ui.agents.get(row[0]))
+
     def finish(self):
         self.state("working")
+        self.mark()
         self.state("blocked")
         self.ui.labels["block:1"] = "private title"
         self.ui.public_updates["block:1"] = ("secret", "private answer")
         self.state("done", updated_at="2026-12-25T00:00:00Z")
-        key = self.ui.reviews.completed["block:1"].result(timeout=2)
+        key = self.ui.reviews.turns["block:1"].completed.result(timeout=2)
         return "review:" + key, rex.reviews.pending()[key]
 
     def rows(self):
         return rex.reviews.combine(list(self.ui.task_rows()), rex.reviews.pending())
+
+    def register(self, task="block:1", client="codex"):
+        receipt = dict(block_id=task, session_id="session:new", window_id="window:1",
+                       label="demo", client=client, cwd=str(self.cwd), prompt="private task")
+        rex.dispatch.register(receipt, os.getpid())
+        return receipt["task_id"]
+
+    def test_dispatch_first_result_survives_later_turn_and_acceptance(self):
+        self.repository()
+        task = self.register()
+        self.begin_review()
+        self.state("working", progress=41)
+        self.ui.public_updates[task] = ("secret", "live progress")
+        with patch.object(rex.dispatch, "live_rows", return_value={task: next(self.ui.task_rows())}):
+            code, response = rex.dispatch.query("status", [task], 0)
+            self.assertEqual(code, 0)
+            status = response["tasks"][0]
+            self.assertEqual(status["activity"], "live progress")
+            self.assertEqual(status["progress"], 41)
+        (self.cwd / "clean").write_text("updated")
+        self.state("done")
+        self.assertTrue(self.ui.reviews.turns[task].completed.result(timeout=5))
+        result = rex.dispatch.read_task(task)
+        self.assertEqual(result["state"], "completed")
+        key = result["review_key"]
+        self.assertTrue(key)
+        self.assertEqual(result["git"]["files"], 1)
+        self.assertIn(task, self.ui.unread)
+        self.assertNotIn("live progress", json.dumps(result))
+        self.assertNotIn("private task", json.dumps(result))
+        path = rex.reviews.DIRECTORY / (key + ".json")
+        with patch("builtins.print"):
+            rex.reviews.checks.run(self.cwd.as_posix(), [("Unit", ["true"])], path)
+        rex.reviews.checks.accept({path: json.loads(path.read_text())})
+        self.begin_review()
+        self.ui.public_updates[task] = ("next", "unrelated answer")
+        (self.cwd / "new file").touch()
+        self.state("done")
+        self.assertFalse(self.ui.reviews.turns[task].completed.result(timeout=5))
+        self.assertFalse(rex.reviews.pending())
+        with patch.object(rex.dispatch, "live_rows", return_value={task: next(self.ui.task_rows())}):
+            code, response = rex.dispatch.query("result", [task], 0)
+        self.assertEqual(code, 0)
+        output = response["tasks"][0]
+        self.assertEqual(output["checks"]["items"][0]["code"], 0)
+        self.assertEqual(output["git"], result["git"])
+        self.assertNotIn("unrelated answer", json.dumps(response))
+        self.assertEqual(output["review_key"], key)
+
+    def test_dispatch_no_change_still_has_pending_review(self):
+        self.repository()
+        task = self.register()
+        self.begin_review()
+        with patch.dict(os.environ, REX_BLOCK=task, REX_DISPATCH_ID=task), \
+                patch.object(rex.dispatch, "live_rows", return_value={}), \
+                patch("sys.stdin", io.TextIOWrapper(io.BytesIO(b"No defects found"))):
+            rex.dispatch.report(False)
+        self.state("done")
+        key = self.ui.reviews.turns[task].completed.result(timeout=5)
+        self.assertTrue(key)
+        self.assertEqual(rex.dispatch.query("wait", [task], 0)[0], 0)
+        result = rex.dispatch.query("result", [task], 0)[1]["tasks"][0]
+        self.assertEqual(result["summary"], "No defects found")
+        self.assertEqual(result["git"]["files"], 0)
+        self.assertEqual(result["review_key"], key)
+        self.assertEqual(list(rex.reviews.pending()), [key])
+
+    def test_dispatch_wait_handles_input_timeout_and_lost_owner(self):
+        task = self.register()
+        self.state("idle")
+        self.assertEqual(rex.dispatch.query("wait", [task], 0)[0], 124)
+        self.state("working")
+        self.assertEqual(rex.dispatch.query("result", [task], 0)[0], 4)
+        self.state("blocked", kind="permission")
+        code, response = rex.dispatch.query("wait", [task], 60)
+        self.assertEqual(code, 3)
+        self.assertEqual(response["tasks"][0]["needs"], "permission")
+        self.state("working", pid=70)
+        self.assertEqual(rex.dispatch.read_task(task)["state"], "interrupted")
+        self.assertEqual(rex.dispatch.query("wait", [task], 0)[0], 1)
+
+    def test_dispatch_failure_and_removed_block(self):
+        task = self.register()
+        self.state("working")
+        self.state("error")
+        self.assertEqual(rex.dispatch.read_task(task)["state"], "failed")
+        task = self.register("block:2", "claude")
+        self.ui.records[task] = {"": dict(app="claude-code", state="working", owner={"pid": 2})}
+        self.ui.refresh(task)
+        self.ui.remove(task)
+        self.assertEqual(rex.dispatch.read_task(task)["state"], "interrupted")
+
+    def test_dispatch_exit_before_first_event_is_not_completion(self):
+        task = self.register()
+        with patch("os.kill", side_effect=ProcessLookupError), \
+                patch.object(rex.dispatch, "time", return_value=rex.time() + 3):
+            code, response = rex.dispatch.query("wait", [task], 1)
+        self.assertEqual(code, 1)
+        self.assertEqual(response["tasks"][0]["reason"], "client_exited")
+
+    def test_dispatch_parent_scope_and_offline_report(self):
+        with patch.dict(os.environ, REX_BLOCK="block:parent"):
+            first = self.register()
+            second = self.register("block:2")
+        self.register("block:3")
+        with patch.dict(os.environ, REX_BLOCK="block:parent"):
+            self.assertEqual(set(rex.dispatch.children()), {first, second})
+            with self.assertRaises(ValueError):
+                rex.dispatch.report(False)
+        for child in (first, second):
+            with patch.dict(os.environ, REX_BLOCK=child, REX_DISPATCH_ID=child), \
+                    patch("sys.stdin", io.TextIOWrapper(io.BytesIO("交付结果".encode()))):
+                rex.dispatch.report(child == second)
+            self.assertEqual(rex.dispatch.path_for(child).stat().st_mode & 0o777, 0o600)
+        code, result = rex.dispatch.query("result", [second, first], 0)
+        self.assertEqual(code, 1)
+        self.assertEqual([t["state"] for t in result["tasks"]], ["failed", "completed"])
+        self.assertEqual(result["tasks"][1]["summary"], "交付结果")
+        records = rex.reviews.pending()
+        self.assertEqual(set(records), {task["review_key"] for task in result["tasks"]})
+        for task in result["tasks"]:
+            self.assertEqual(records[task["review_key"]]["block"], task["task_id"])
+            self.assertNotIn("summary", records[task["review_key"]])
+        with patch.dict(os.environ, REX_BLOCK=first, REX_DISPATCH_ID=first), \
+                patch("sys.stdin", io.TextIOWrapper(io.BytesIO(b"overwrite"))), self.assertRaises(ValueError):
+            rex.dispatch.report(False)
+        for invalid in ("../parent", "block:../foo", "block:missing"):
+            with self.assertRaises(ValueError):
+                rex.dispatch.read_task(invalid)
+
+    def test_ordinary_changes_stay_live_until_manual_review(self):
+        self.repository()
+        self.begin_review()
+        (self.cwd / "clean").write_text("updated")
+        self.state("done")
+        turn = self.ui.reviews.turns["block:1"]
+        self.assertFalse(turn.completed.result(timeout=5))
+        self.assertFalse(rex.reviews.DIRECTORY.exists())
+        self.assertEqual(self.rows()[0][1], "未查看")
+        (self.cwd / "unrelated").touch()
+        row = next(self.ui.task_rows())
+        key = self.mark(row)
+        self.assertTrue(key)
+        self.assertEqual(self.mark(row), key)
+        self.assertEqual(list(rex.reviews.pending()), [key])
+        self.assertEqual(rex.reviews.pending()[key]["git"]["files"], 1)
+        self.assertEqual(self.rows()[0][1], "待验收·未读")
+        with patch("builtins.print"), patch("builtins.input", return_value="y"):
+            rex.reviews.accept_selected(["review:" + key], rex.reviews.pending())
+        self.mark(row)
+        self.assertFalse(rex.reviews.pending())
+
+    def test_mark_active_is_scoped_to_one_turn_and_owner(self):
+        self.state("working")
+        row = next(self.ui.task_rows())
+        self.state("blocked")
+        self.mark(row)
+        self.assertIn("本轮完成后加入验收", self.rows()[0][6])
+        self.assertFalse(rex.reviews.pending())
+        stamp = "2026-12-25T00:00:00Z"
+        self.state("done", updated_at=stamp)
+        key = self.ui.reviews.turns["block:1"].completed.result(timeout=5)
+        self.assertTrue(key)
+        self.state("working")
+        with self.assertRaisesRegex(ValueError, "轮次"):
+            self.mark(row)
+        self.state("done", updated_at=stamp)
+        self.assertFalse(self.ui.reviews.turns["block:1"].completed.result(timeout=5))
+        self.assertEqual(len(self.rows()), 2)
+        self.state("working")
+        replaced = next(self.ui.task_rows())
+        self.mark(replaced)
+        self.state("working", pid=43)
+        with self.assertRaisesRegex(ValueError, "轮次"):
+            self.mark(replaced)
+        self.state("idle", pid=43)
+        self.assertFalse(self.ui.reviews.turns["block:1"].completed.result(timeout=5))
+        self.assertEqual(list(rex.reviews.pending()), [key])
+
+    def test_discovered_idle_requires_manual_review_and_has_no_baseline(self):
+        self.state("idle")
+        row = next(self.ui.task_rows())
+        self.assertFalse(rex.reviews.pending())
+        self.mark(row)
+        key = self.ui.reviews.turns["block:1"].completed.result(timeout=5)
+        record = rex.reviews.pending()[key]
+        self.assertNotIn("git", record)
+        self.assertIsNone(record["elapsed"])
+        self.assertIn("待验收", rex.overview_items(self.rows(), 100)[0])
+        self.assertEqual(record["cwd"], str(self.cwd))
+
+    def test_manual_review_during_collection_uses_original_turn(self):
+        from threading import Event
+        started, release = Event(), Event()
+
+        def summarize(start, finished):
+            started.set()
+            release.wait(5)
+            return {"warning": "partial"}
+
+        with patch.object(rex.reviews.changes, "summarize", side_effect=summarize):
+            self.state("working")
+            self.state("done")
+            turn = self.ui.reviews.turns["block:1"]
+            self.assertTrue(started.wait(5))
+            self.mark()
+            self.state("working")
+            release.set()
+            key = turn.completed.result(timeout=5)
+        self.assertEqual(rex.reviews.pending()[key]["git"], {"warning": "partial"})
+        self.assertFalse(self.ui.reviews.turns["block:1"].requested)
+
+    def test_overview_manual_review_via_listener(self):
+        control = Mock()
+
+        def respond(packet, address):
+            self.assertEqual(address, rex.SOCK)
+            sender, mode, args = json.loads(packet)
+            self.assertEqual((sender, mode), ("tasks", "review"))
+            rex.handle_review(self.ui, control, "reply", args)
+
+        self.state("working")
+        self.state("done")
+        self.assertFalse(self.ui.reviews.turns["block:1"].completed.result(timeout=5))
+        old = next(self.ui.task_rows())
+        with patch.object(rex.socket, "socket") as sock:
+            client = sock.return_value.__enter__.return_value
+            client.sendto.side_effect = respond
+            client.recv.side_effect = lambda size: control.sendto.call_args.args[0]
+            with patch.object(rex, "task_rows", side_effect=lambda: list(self.ui.task_rows())), \
+                    patch.object(subprocess, "run", side_effect=[
+                        subprocess.CompletedProcess([], 0, "Codex\nctrl-b\nblock:1\n"),
+                        subprocess.CompletedProcess([], 130)]) as run:
+                rex.overview()
+            self.assertIn("Codex", run.call_args.args[0])
+            self.assertIn("待验收·未读", run.call_args.kwargs["input"])
+            self.state("working")
+            with self.assertRaisesRegex(ValueError, "轮次"):
+                rex.request_review(old)
+            self.assertEqual(len(rex.reviews.pending()), 1)
 
     def test_read_and_accept_are_independent(self):
         key, record = self.finish()
@@ -404,7 +652,7 @@ class Reviews(unittest.TestCase):
         self.state("idle")
         self.state("working")
         self.state("done", pid=43)
-        self.assertFalse(self.ui.reviews.completed)
+        self.assertFalse(self.ui.reviews.turns)
         self.assertFalse(rex.reviews.pending())
 
     def test_tools_and_manual_checks_use_recorded_directory(self):
@@ -497,11 +745,12 @@ class Reviews(unittest.TestCase):
 
     def begin_review(self):
         self.state("working")
-        return self.ui.reviews.observations["block:1"].result(timeout=5)[1]
+        return self.ui.reviews.turns["block:1"].observation.result(timeout=5)[1]
 
     def end_review(self):
+        self.mark()
         self.state("done")
-        key = self.ui.reviews.completed["block:1"].result(timeout=5)
+        key = self.ui.reviews.turns["block:1"].completed.result(timeout=5)
         return rex.reviews.pending()[key]
 
     def test_unchanged_turn_remains_unread_without_review(self):
@@ -509,7 +758,7 @@ class Reviews(unittest.TestCase):
         (self.cwd / "existing").write_text("pre-existing change")
         self.begin_review()
         self.state("done")
-        self.assertEqual(self.ui.reviews.completed["block:1"].result(timeout=5), "")
+        self.assertEqual(self.ui.reviews.turns["block:1"].completed.result(timeout=5), "")
         self.assertFalse(rex.reviews.pending())
         self.assertEqual(self.rows()[0][1], "未查看")
         self.begin_review()
@@ -573,7 +822,7 @@ class Reviews(unittest.TestCase):
         self.repository()
         self.ui.merge({"block:1": dict(session="demo", sid="sid", label="test",
                        records={"": dict(app="Codex", state="working", owner={"pid": 42})})}, True, set())
-        start = self.ui.reviews.observations["block:1"].result(timeout=5)[1]
+        start = self.ui.reviews.turns["block:1"].observation.result(timeout=5)[1]
         self.assertIn("warning", rex.reviews.changes.summarize(start, 0))
         result = self.end_review()["git"]
         self.assertTrue(result["partial"])

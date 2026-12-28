@@ -66,7 +66,7 @@ cd ~/.dotfiles && stow .
 ├── .codex/                    # Hook scripts deployed via codex.nix;
 │                              # hooks.json is a local writable file, not home.file
 ├── .hammerspoon/
-├── docs/                     # agents/ holds shared application guidance
+├── docs/                     # rex.md is the user guide, agents/ holds shared application guidance
 ├── tests/                     # Offline Rex agent regressions
 ├── AGENTS.md
 └── README.md
@@ -98,7 +98,7 @@ cd ~/.dotfiles && stow .
 | Claude Code | `nix/apps/claude-code.nix` → `~/.claude/CLAUDE.md`, `~/.claude/skills/rex-agent/SKILL.md` and hooks. `settings.json` is not a `home.file` |
 | Codex hook scripts | `nix/apps/codex.nix` → `~/.codex/hooks/*.py`; `hooks.json` is not a `home.file` |
 | herdr | `nix/apps/herdr.nix` → `.config/herdr/` (GitHub plugins stay in `~/.config/herdr/plugins/`, not HM) |
-| Rex | `nix/apps/rex.nix` → `.config/rex/init.lua`, `title-rule.md` and executables `~/.local/bin/ai`, `~/.local/bin/rex-title` and `~/.local/bin/rex-worktree` |
+| Rex | `nix/apps/rex.nix` → `.config/rex/init.lua`, `title-rule.md`, the shared SketchyBar module `~/.local/bin/rex_dispatch.py` and executables `~/.local/bin/ai`, `~/.local/bin/rex-title` and `~/.local/bin/rex-worktree` |
 | sesh | `nix/apps/sesh.nix` → `.config/sesh/` |
 | Hammerspoon | `nix/apps/hammerspoon.nix` → `.hammerspoon/` |
 | Spaceman | Homebrew cask `anomaly-spaceman` in `darwin.nix`; `nix/apps/spaceman.nix` seeds writable `~/Library/Application Support/Spaceman/config.toml` from `.config/spaceman/config.toml` |

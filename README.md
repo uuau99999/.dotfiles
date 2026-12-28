@@ -12,7 +12,7 @@ macOS-focused development environment managed with **Nix** ([nix-darwin](https:/
 | Terminal | Ghostty (primary), Kitty, WezTerm, Alacritty — [OpenMono Nerd](https://openmono.com) |
 | Multiplexer | tmux (prefix `C-q`) + [sesh](https://github.com/joshmedeski/sesh) / [herdr](https://herdr.dev) |
 | Window mgmt | Spaceman + SketchyBar + Hammerspoon |
-| AI tooling | Claude Code & Codex configs/hooks via home-manager |
+| AI tooling | [Rex agent workflow](docs/rex.md) for Codex, Claude Code, Cursor, Grok and OpenCode |
 
 ## Requirements
 
@@ -120,7 +120,7 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 │   └── skills/
 ├── .codex/                      # Codex hook scripts (hooks.json stays local)
 ├── .hammerspoon/                # App hotkeys + input method switching
-├── docs/                        # Plans, migration notes and shared guides in agents/
+├── docs/                        # Rex user guide, plans, migration notes and shared guides in agents/
 ├── tests/                       # Rex agent regression tests
 ├── AGENTS.md                    # Global repository rules and module guide index
 └── README.md
@@ -250,12 +250,13 @@ Prefix is also `C-q`. Auto Title names tabs/panes from cwd, git branch, and agen
 
 ### rex
 
-Config lives at `.config/rex/init.lua` (read-only symlink; edit in-repo then rebuild). Prefix is also `C-q`. `cmd+k` keeps Rex's default session picker (`session.switch`). `prefix+f` runs `tmux-sessionizer --rex-sessions` with fzf and a terminal preview. Reading upward from the bottom prompt, the picker shows sessions used via `prefix+f` or `prefix+p` most recent first, followed by unvisited sessions in Rex order, with the current session last. It selects by session ID without reading `~/.tmux-repo`. Press `ctrl+q`, release it, then press `f`; holding Control makes the second key `ctrl+f`, which does not match the binding. `prefix+p` opens a floating layer that runs `~/.config/tmux/tmux-sessionizer --rex`: the same `~/.tmux-repo` roots and `tmux-preview` fzf UI as tmux, then it focuses the session whose label matches the repo basename or creates a plain shell session in that directory. Every invocation opens a fresh floating terminal in the active window. The search prompt starts while Rex lists sessions or the shell scans repositories. Selection or Esc ends the process and closes the layer. Only session switch history is retained for ordering and `prefix+l`. Switching the visible session needs **Remote Control** turned on in Rex Settings > General. The older native-palette action `pick_git_session` is still in `init.lua` but unbound. `prefix+l` toggles the last pair selected with `prefix+f`, `prefix+p`, `prefix+w` or an isolated launch from `prefix+b`. Sidebar switches do not rewrite the pair. Outside the pair or if a session closed, it uses Rex focus history. `prefix+g`, `prefix+n`, and `prefix+m` toggle floating panes labeled `gitu`, `nvim`, and `scratch`; they are scoped to the session, so any tab finds the same pane, and minimizing keeps the program running. Tab switching keeps Rex's defaults: `ctrl+tab` / `ctrl+shift+tab` and `shift+cmd+]` / `shift+cmd+[`. `prefix+[` enters Rex's vim-style Copy Mode (`shift+cmd+c` also works), and `prefix+]` pastes the clipboard.
+**[Rex AI workflow guide](docs/rex.md)** · [Delegate work](docs/rex.md#delegate-a-task) · [Review results](docs/rex.md#review-a-delivery) · [Manage branches](docs/rex.md#manage-worktrees) · [Troubleshooting](docs/rex.md#troubleshooting)
 
-**Agent task titles.** In a Rex terminal, run `~/.local/bin/rex-title '优化工作区切换动画'` to name the current pane and, if focused, its tab. The session keeps its repository name. SketchyBar prefers the pane label over the terminal title. A custom label protects that pane or tab independently. Reset it to the Rex default to allow automatic naming again.
+Press **Ctrl+Q**, release both keys, then press a letter. Enable **Remote Control** in Rex Settings → General for session switching.
 
-After a rebuild, start a fresh agent conversation. Codex, Grok and OpenCode use a managed section in their existing configuration directories (`~/.codex/AGENTS.md`, `~/.grok/AGENTS.md`, `~/.config/opencode/AGENTS.md`). Claude imports the shared rule. Cursor CLI receives it at session start and on each prompt through `beforeSubmitPrompt`, including resumed chats. If Cursor sets a terminal title without calling the helper, the SketchyBar listener mirrors that title to the pane and focused tab when the title owner matches the Cursor process. Manual labels and explicit helper titles take priority. Review new hooks in Cursor. If you install Codex, Grok or OpenCode later, run `~/.local/bin/rex-title --install-rules`. The agent chooses a short Chinese title when the goal changes. This depends on instruction following and shell access. The helper makes no model requests and reads no transcripts. It changes Rex labels only, leaving each agent’s own chat history untouched.
-
+- Open a project with `prefix+p`, start a client with `prefix+b` and find it again with `prefix+a`. Use `prefix+j` for older idle agents.
+- Ask your agent to start a subagent. Codex, Claude Code, Cursor, Grok and OpenCode prefer `ai dispatch` for authorized delegation. Reviews share files. Development normally uses a separate worktree. Follow the result with [`ai status`, `ai wait` and `ai result`](docs/rex.md#track-a-dispatch).
+- In `prefix+a`, the first completed dispatch turn enters the review queue automatically. Ctrl+B adds an ordinary turn. Ctrl+P filters pending items, Ctrl+T runs checks, Ctrl+V shows details and Ctrl+X accepts after confirmation.
 
 | Keys | Action |
 |------|--------|
@@ -273,7 +274,7 @@ After a rebuild, start a fresh agent conversation. Codex, Grok and OpenCode use 
 | `prefix + d` | Jump to the newest unopened completion outside the current pane |
 | `prefix + f` | Pick an existing Rex session with fzf and preview |
 | `prefix + w` | Manage worktrees, Git branches and their Rex sessions |
-| `prefix + p` | Open the Git sessionizer floating layer (`tmux-sessionizer --rex`); needs Remote Control |
+| `prefix + p` | Open the Git sessionizer floating layer (`tmux-sessionizer --rex`) with Remote Control |
 | `prefix + g` | Toggle the session's gitu floating pane |
 | `prefix + n` | Toggle the session's Neovim floating pane |
 | `prefix + m` | Toggle the session's scratch terminal floating pane |
@@ -283,117 +284,7 @@ After a rebuild, start a fresh agent conversation. Codex, Grok and OpenCode use 
 | `M-Up` / `M-Down` | Focus pane up / down |
 | `alt+j` / `alt+k` | Next / previous tab |
 
-**Agent launcher.** Press `Ctrl+q`, then `b` in a terminal or run `ai`. The picker shows the working directory and checks the PATH for Claude Code, Codex, Cursor Agent, Grok Build and OpenCode on each launch. For one client, Enter opens a new tab, Ctrl+S splits the original terminal to the right, and Ctrl+R starts the client's native resume flow in a tab. Grok may resume the latest session directly. OpenCode only supports new launches here. Esc cancels. The picker supplies no prompt or permission overrides.
-
-Home Manager installs `~/.local/bin/ai`. Install each desired client separately. Outside Rex, a regular single launch uses the current shell and splits are unavailable.
-
-**Independent worktrees.** In `prefix+b`, mark each client with Tab and press Enter. For a single isolated client press Ctrl+W. Enter a task name, review the commit, branches and paths, then type `y` to launch. Leave the name blank or press Enter at confirmation to cancel. This mode requires a running Rex server and Remote Control for switching.
-
-For example, selecting Codex and Claude with `feature/upload` creates `feature/upload-codex` and `feature/upload-claude`. Each gets a flat directory under the primary checkout (e.g. `.worktrees/feature~upload-codex`) and a separate `<project>-<branch>` session with a shell and an agent tab. A single client uses the exact branch name. All branches start from the invoking checkout's committed HEAD. Uncommitted files stay in place. The launcher skips initialization and sends no task text to the clients.
-
-The first selected session gets focus. Use `prefix+f` to visit the others and `prefix+l` to return after the initial switch. Split and resume are single-client actions in the current directory. Existing branches and occupied directories block the batch. Use `prefix+w` to open existing worktrees or recover after a partial failure. Created branches, worktrees and sessions are preserved.
-
-```bash
-ai codex
-ai claude --split
-ai cursor --resume
-ai new --grok
-ai opencode
-ai cursor --worktree feature/upload
-ai parallel feature/upload codex claude cursor grok
-```
-
-**Delegate development to a named agent.** From a client with shell access, ask it to create a branch and assign a specific task to Codex, Claude, Cursor, Grok or OpenCode. The shared instructions point to `~/.local/bin/ai dispatch`. The calling agent can run outside Rex. The target needs an installed client and a running local Rex server. Every dispatch starts a fresh Rex session with the agent in its first terminal. The visible session keeps focus. Use `prefix+f` to visit it for trust, login or permission prompts.
-
-```bash
-ai dispatch codex --branch feat/upload --base origin/main --dry-run
-ai dispatch codex --branch feat/upload --base origin/main <<'TASK'
-Implement upload retries and add regression tests. Leave the changes uncommitted.
-TASK
-```
-
-- The current Git checkout supplies HEAD by default. Use `--repo PATH` to choose a repository. Use `--base NAME` to branch from a local or remote-tracking ref, or `--existing --branch NAME` for an unused local branch or a unique remote match. Fetch separately if fresh remote refs are needed. Occupied paths and branches in use are rejected.
-- Preview checks branch and path availability without opening Rex. The real command creates the worktree for branch mode and launches the selected client. Send only the authorized task via UTF-8 stdin (up to 32 KiB). No transcript, credentials, permission switches or initialization scripts are supplied by the launcher. The task reaches the client's native prompt argument and can be visible in its process arguments and chat history.
-- Read the JSON receipt. `stage=launched` means the client process started. Check progress in `prefix+a` or inspect the returned `session_id` and `block_id` with Rex. A runtime failure returns a nonzero exit code with the failing stage and known resources. Inspect them before retrying. Created worktrees are preserved. An agent exiting can close its Rex session.
-
-**Claude Code subagents in Rex.** After rebuilding, start a fresh Claude Code conversation. Ask Claude to start a subagent or invoke `/rex-agent Review my current changes in a separate Rex session`. The skill chooses a short session label for a review and prefers an isolated branch for implementation. You can also specify the branch, session label or an installed Claude agent role. Claude decides whether to follow a natural-language request. The same CLI works from other shell-capable clients.
-
-```bash
-# Same directory and uncommitted files, separate terminal and conversation.
-ai dispatch claude --session project-review <<'TASK'
-Review the current changes. Report findings without editing files.
-TASK
-
-# Separate worktree. Use a Claude agent definition available in that checkout.
-ai dispatch claude --branch feat/retries --agent backend-engineer <<'TASK'
-Implement retry handling and run the related tests.
-TASK
-```
-
-- Choose exactly one of `--session LABEL` and `--branch NAME`. Session mode also works outside Git. It shares files, skips worktree creation and leaves the checkout's session mapping intact. The label must be unused. Preview with `--dry-run` checks arguments without connecting to Rex. Live session conflicts are checked at launch.
-- `--agent NAME` forwards a named Claude role to [Claude Code](https://code.claude.com/docs/en/sub-agents). Omit it for a general Claude session. Project-local definitions must exist in the selected directory. The launcher preserves client permissions.
-- This starts a separate Claude process. Native Agent calls stay in Claude Code. They are not intercepted or duplicated. The calling conversation receives the launch receipt. To follow the work, use `prefix+a` or `prefix+f`. Results do not flow back through the native Agent tool.
-
-**Worktree manager.** Press `Ctrl+q`, then `w`, or run **Git: Manage Worktrees** in the Rex palette. Each invocation opens a fresh fzf panel for the current repository. The current checkout (●) and other worktrees appear first, followed by local and remote-tracking branches. Fetch separately to update remote refs. Search or select a branch immediately while Git and agent details load in the background. The same panel fills in changes, ahead/behind counts and Rex agents matched by their foreground directory, keeping the query and selection. Ctrl+R reads a fresh branch list. Git actions remain available if the SketchyBar listener is offline.
-
-| Key | Action |
-| --- | --- |
-| Enter | Open the checkout or create it, then switch to its Rex session |
-| Ctrl+N | Name a new local branch based on the selected commit and open its worktree |
-| Ctrl+G | Run Gitu in the selected checkout and return to the panel on exit |
-| Ctrl+I / Tab | Review the target and initialization command, then type `yes` to open the checkout and run it in a separate Init tab |
-| Ctrl+D | Type the full local branch name to remove its worktree and keep the branch |
-| Ctrl+R / Esc | Refresh with the current query / close |
-
-Initialization is opt-in. Enter a command when prompted or save an argument list under the absolute primary checkout path in `~/.config/rex/worktree-init.json`. For example, `{"/Users/me/app":["pnpm","install","--frozen-lockfile","--ignore-scripts"]}`. Rex starts the command directly without shell expansion and keeps the tab open for logs. Use an absolute executable path if it is missing from Rex's PATH. Avoid secrets in arguments.
-
-Cleanup protects the primary and current checkout, detached HEADs, locked worktrees, uncommitted changes, untracked and ignored files (including local `.env` files), and commits missing from the tracked remote branch or all known remote refs when no remote upstream is configured. Close the linked Rex session and leave the directory in other Rex terminals first. Unknown terminal state blocks removal. These checks cover Rex, so check other apps separately.
-
-For example, picking `feature/login` from anywhere in `app` opens a shell in `app/.worktrees/feature~login` and switches to `app-feature/login`. New worktrees are direct children of the primary checkout’s `.worktrees` directory. Each slash becomes `~` in the directory name only. Git forbids `~` in branch names. A remote-only branch creates a local tracking branch. A conflicting upstream stops the operation. Already checked out branches use their existing directory, including the main checkout. Repeating a selection reuses the matching session created by this action while it remains open under the same label.
-
-New checkout paths are ignored locally via Git's `info/exclude` when needed. The helper leaves tracked ignore files alone. It never forces a checkout or overwrites an occupied destination. Session IDs are cached by checkout path in `~/.cache/rex-worktrees/`.
-
-**Agent navigation** requires Rex Remote Control and the macOS SketchyBar listener. Priority runs from permission requests to other blocked tasks, errors, unopened completions, running tasks and idle panes. Reverse cycling wraps around and keeps its order until membership or external focus changes. Use `prefix+l` to return after switching sessions.
-
-**Agent overview** (`prefix+a`) lists live tasks, pending reviews and recent idle panes. Type to filter by project, task or public message. Ordinary idle and completed rows expire from this view after 30 minutes. Pending reviews remain until you accept them, even after the pane closes or the listener restarts. New turns with a complete Git comparison and no changed files or commits stay in the live completion list without adding a review. Unknown, partial and failed comparisons still get reviews. Existing reviews are preserved. Failed and interrupted checks are highlighted. The review row shows completion time and elapsed work time. Opening a pane clears its unread indicator independently of review status.
-
-| Key in the overview | Action |
-| --- | --- |
-| Enter | Jump to the matching live task |
-| Ctrl+G / Ctrl+N | Open Gitu / Neovim in the task directory and return to the overview on exit |
-| Ctrl+T | Choose project checks or a custom command, then confirm with `y` to run in a Verify tab |
-| Ctrl+V | View the latest verification results and the saved Git comparison for a pending review |
-| Ctrl+P | Toggle pending reviews only, keeping the search text |
-| Tab / Shift+Tab | Mark or unmark individual rows for batch acceptance |
-| Ctrl+X | Inspect the marked reviews or the current review, then confirm once with `y`. Enter cancels. Mixed selections and running checks block batch acceptance. A change during confirmation requires a refresh |
-| Ctrl+R / Esc | Refresh with the current search / close |
-
-Commands run directly without shell expansion. Check the displayed directory before confirming. Verification does not automatically accept a review. If a pane is gone or has moved on to another turn, use the saved directory for inspection. An unavailable directory prevents local actions.
-
-The listener stores pending metadata under `~/.local/state/rex/reviews/` with one private file per turn. It saves the block ID, app, directory, timestamps, duration and optional Git summary. Git metadata includes the worktree path, branch, commit IDs, counts and up to 60 changed paths. Patches and file contents are never stored. Titles and replies stay in memory. Older turns may therefore show only their project, time and path. Accepting removes the selected file. The panel can still read pending reviews when the listener is offline. Use `prefix+j` for all live panes and `prefix+d` for unopened completions.
-
-**Project checks.** In `prefix+a`, select a pending review and press Ctrl+T. Enter selects all checks, a number selects one, `m` enters a custom command and `q` cancels. Review the directory and arguments, then type `y`. Checks run sequentially in a separate Verify tab that stays open for logs. A failed check does not skip later checks. Ctrl+C interrupts the batch. Reopen the overview or press Ctrl+R for progress. Ctrl+V shows the latest batch with per-check status, elapsed time and exit code. A rerun replaces this batch. The results describe the files at execution time, which may have changed since the agent finished. Use Ctrl+X separately to accept.
-
-The primary checkout at `~/.dotfiles` includes Rex tests and a Nix flake check by default. Other projects prompt for a custom command unless configured. To define presets, create the local file `~/.config/rex/worktree-checks.json` using absolute primary checkout paths and arrays of executable arguments. For example, replace the example path below with your own.
-
-```json
-{
-  "/Users/me/app": {
-    "Lint": ["pnpm", "run", "lint"],
-    "Tests": ["pnpm", "test"]
-  }
-}
-```
-
-Linked worktrees share the primary checkout's presets. Each preset runs at the selected worktree root. Custom commands run in the recorded task directory. An empty project object disables built-in presets. Only configure and run checks you trust. The launcher does not load repository-supplied presets. Review files store check labels, directory, timestamps, durations, status, exit codes and the active runner PID. Arguments and output stay out of the review file. A live agent with no pending review can run checks with terminal output only.
-
-**Review changes** reflect net changes in the worktree between background observations. The summary includes commits, staged and unstaged edits, and new untracked paths. It can include concurrent edits by other agents or people. Pre-existing dirty paths are compared by Git status and filesystem metadata. Unchanged ones are excluded and those touched again are flagged separately. Line totals exclude previously dirty paths, binary files and untracked files. Renames count as separate paths. If the listener discovers a running task during a scan, the summary covers only the observed interval. Branch or history changes, a late baseline or missing Git data can prevent a comparison. Ctrl+V reads the saved result even after the checkout closes. Ctrl+G shows the current checkout.
-
-Both `prefix+a` and `prefix+j` start a fresh floating terminal and read the current task list on every invocation. Enter or Esc ends the picker process. The full task picker (`prefix+j`) preview shows the available public update, time in the current state, and Git branch and change count when the terminal reports a local repository. Enter focuses the selected pane. Esc leaves the queue unchanged.
-
-Only transitions from active to done or idle during this listener session count as unopened. Successful jumps or clicks through the Rex dashboard clear the flag. Manual tab switches do not. Starting another turn, changing owners, closing the pane or restarting the listener clears it too. The queue can exceed the three recent dashboard rows.
-
-After deploying, reload Rex with `prefix+r` and restart the listener as described under [Rex agent activity](#rex-agent-activity). Run `python3 -B -m unittest discover -s tests` for offline regression tests.
+After [rebuilding](#daily-rebuild-workflow), reload Rex with `prefix+r`, restart the listener as described under [Rex agent activity](#rex-agent-activity) and start a fresh agent conversation. If you install Codex, Grok or OpenCode later, run `~/.local/bin/rex-title --install-rules`. Run `python3 -B -m unittest discover -s tests` for offline regression tests.
 
 ### Shell aliases (selected)
 

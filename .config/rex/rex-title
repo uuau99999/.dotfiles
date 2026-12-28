@@ -32,8 +32,9 @@ def replace(path, content):
 
 def install_rules():
     start, end = "<!-- rex-title:start -->", "<!-- rex-title:end -->"
-    section = f"{start}\n{RULE.read_text().strip()}\n{end}"
-    for directory in (".codex", ".grok", ".config/opencode"):
+    rule = RULE.read_text().strip()
+    for directory, client in ((".codex", "codex"), (".grok", "grok"), (".config/opencode", "opencode")):
+        section = f"{start}\nThe current host client is `{client}`.\n\n{rule}\n{end}"
         path = HOME / directory / "AGENTS.md"
         if not path.parent.is_dir() or path.is_symlink():
             continue

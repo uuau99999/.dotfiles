@@ -96,16 +96,30 @@ def isolated(cwd, keys, topic=None):
             raise ValueError("Agent 已启动，切换失败。请用 prefix+f 进入会话。") from exc
 
 
+def tracker():
+    # Home Manager links the shared module next to ai. Source runs use the plugin tree.
+    directory = Path(__file__).parent
+    if not (directory / "rex_dispatch.py").is_file():
+        directory = Path(__file__).resolve().parent.parent / "sketchybar/plugins"
+    sys.path.insert(0, str(directory))
+    try:
+        import rex_dispatch
+        return rex_dispatch
+    finally:
+        sys.path.pop(0)
+
+
 def receive_task(address):
     """Run only in the newly created block. Restoring an old tab cannot replay a task."""
     import socket
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(10)
         client.connect(address)
-        client.sendall((os.environ["REX_BLOCK"] + "\n").encode())
+        client.sendall(f"{os.environ['REX_BLOCK']}\n{os.getpid()}\n".encode())
         with client.makefile("r", encoding="utf-8") as stream:
             key, exe, task, search, agent = json.load(stream)
         os.environ["PATH"] = search
+        os.environ["REX_DISPATCH_ID"] = os.environ["REX_BLOCK"]
         argv = [exe]
         if key == "claude" and agent:
             argv.extend(["--agent", agent])
@@ -139,19 +153,32 @@ def send_task(rex, result, exe, task):
             with worker.makefile("rb") as stream:
                 if stream.readline(256) != (result["block_id"] + "\n").encode():
                     raise ValueError("Rex 终端不匹配，未发送任务")
-            worker.sendall(json.dumps([result["client"], exe, task, os.environ["PATH"],
-                                       result.get("agent")]).encode())
-            worker.shutdown(socket.SHUT_WR)
-            # Python sockets close on exec. An exec failure sends an explicit error.
-            with worker.makefile("rb") as stream:
-                if stream.readline(16) != b"ready\n" or stream.read(1):
-                    raise ValueError("目标客户端启动失败")
+                pid = int(stream.readline(20))
+                if not 0 < pid < 2**31:
+                    raise ValueError("无效的 Rex 工作进程")
+            tracking = tracker()
+            tracking.register(result, pid)
+            task += ("\n\nBefore your final reply, send the parent a concise summary of the outcome, "
+                     "changes, checks and limitations via a quoted heredoc on stdin to "
+                     "`~/.local/bin/ai report` (use `--failed` if unsuccessful). "
+                     "Omit secrets, logs and transcripts. Do not delegate again.")
+            try:
+                worker.sendall(json.dumps([result["client"], exe, task, os.environ["PATH"],
+                                           result.get("agent")]).encode())
+                worker.shutdown(socket.SHUT_WR)
+                # Python sockets close on exec. An exec failure sends an explicit error.
+                with worker.makefile("rb") as stream:
+                    if stream.readline(16) != b"ready\n" or stream.read(1):
+                        raise ValueError("目标客户端启动失败")
+            except (OSError, ValueError):
+                tracking.launch_failed(result["task_id"])
+                raise
 
 
 def dispatch(argv):
     parser = argparse.ArgumentParser(prog="ai dispatch", description=(
         "Launch an agent in a new Rex session without switching focus. Read one UTF-8 task "
-        "from stdin and print a JSON receipt. Only use for explicitly requested delegation."))
+        "from stdin and print a JSON receipt. Use for authorized subagent work."))
     parser.add_argument("client", choices=CLIENTS)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     target = parser.add_mutually_exclusive_group(required=True)
@@ -208,6 +235,8 @@ def dispatch(argv):
 
 
 def main(argv):
+    if argv and argv[0] in ("status", "wait", "result", "report"):
+        return tracker().cli(argv[0], argv[1:])
     cwd = Path.cwd()
     if argv[:1] == ["dispatch"]:
         return dispatch(argv[1:])
@@ -220,7 +249,8 @@ def main(argv):
         args = parser.parse_args(argv[1:])
         return isolated(cwd, args.clients, args.topic)
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
-        "ai parallel TOPIC CLIENT CLIENT ... | ai dispatch CLIENT (--branch BRANCH | --session LABEL) < task.txt"))
+        "ai parallel TOPIC CLIENT CLIENT ... | ai dispatch CLIENT (--branch BRANCH | --session LABEL) < task.txt "
+        "| ai status [TASK...] | ai wait TASK... [--timeout SECONDS] | ai result TASK... | ai report [--failed]"))
     parser.add_argument("client", nargs="?", choices=["new", *CLIENTS])
     clients = parser.add_mutually_exclusive_group()
     for key in CLIENTS:

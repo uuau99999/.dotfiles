@@ -16,6 +16,7 @@ from datetime import datetime
 from time import monotonic, time
 
 import rex_reviews as reviews
+import rex_dispatch as dispatch
 
 ROOT = Path.home() / "Library/Caches/sketchybar-rex"
 SOCK = str(ROOT / "events.sock")
@@ -487,8 +488,8 @@ class Island:
         elif block in self.fallback:
             r = self.fallback[block].copy()
         old = self.agents.get(block, {})
+        changed = not r or old.get("app") != r["app"] or old.get("owner") != r.get("owner")
         if self.reviews:
-            changed = not r or old.get("app") != r["app"] or old.get("owner") != r.get("owner")
             if r and r["state"] in ACTIVE and (changed or old.get("state") not in ACTIVE):
                 self.reviews.start(block, partial=from_scan)
             elif changed or r["state"] == "error":
@@ -512,6 +513,8 @@ class Island:
             if not self.finished_at:
                 self.completion_until = 0
         if not r:
+            if self.reviews and old:
+                dispatch.transition(block, {})
             self.agents.pop(block, None)
             self.titles.pop(block, None)
             self.labels.pop(block, None)
@@ -526,17 +529,20 @@ class Island:
         r["started"] = (old["started"] if old.get("state") in ACTIVE and old["app"] == r["app"]
                         and old.get("owner") == r.get("owner") else r["since"])
         self.agents[block] = r
+        completed = not changed and old.get("state") in ACTIVE and r["state"] in ("done", "idle")
+        automatic = False
+        if self.reviews and (changed or not same or r.get("progress") != old.get("progress")):
+            automatic = bool(dispatch.transition(block, r, r["since"] if completed else None))
         if r["state"] in ACTIVE:
             self.completion_until = 0
-        elif (old.get("state") in ACTIVE and r["state"] in ("done", "idle")
-              and old["app"] == r["app"] and old.get("owner") == r.get("owner")):
+        elif completed:
             session = self.panes.get(block, "")
             title = conversation(self.labels.get(block) or self.titles.get(block), session, old, session or old["app"])
             elapsed = max(0, int(time() - old["started"]))
             tick = monotonic()
             self.finished_at = {bid: t for bid, t in self.finished_at.items() if tick - t < DONE_SECONDS}
             if self.reviews:
-                self.reviews.finish(block, old["app"], elapsed, r["since"])
+                self.reviews.finish(block, old["app"], elapsed, r["since"], automatic)
             self.unread[block] = tick
             self.finished_at[block] = tick
             self.recent.insert(0, (block, old["app"], title, f"{elapsed // 60:02}:{elapsed % 60:02}"))
@@ -742,9 +748,10 @@ class Island:
             reply = update[1] if update else self.activity_text(bid, r)
             row = [bid, status, r["app"], session, title, f"{seconds // 60:02}:{seconds % 60:02}",
                    reply[:800]]
-            if self.reviews and r["state"] in ("done", "idle"):
-                # Optional eighth field, leaving the original seven columns intact.
-                row.append(self.reviews.key(bid) or r["since"])
+            if self.reviews:
+                # Keep the first seven columns and the dispatch completion marker stable.
+                stamp = r["since"] if r["state"] in ("done", "idle") else None
+                row.extend(self.reviews.marker(bid, stamp))
             yield row
 
     def mouse(self, msg):
@@ -1100,7 +1107,7 @@ def overview_items(rows, width):
     visible = []
     for row in rows:
         bid, status, app, session, title, duration, reply = map(printable, row[:7])
-        minutes, seconds = map(int, duration.split(":"))
+        minutes, seconds = (0, 0) if duration == "—" else map(int, duration.split(":"))
         resting = status in ("空闲", "完成", "未查看")
         if resting and minutes >= OVERVIEW_IDLE_MINUTES:
             continue
@@ -1118,6 +1125,31 @@ def overview_items(rows, width):
         # Preserve the listener's priority order, showing newest idle panes first.
         visible.append((minutes * 60 + seconds if status == "空闲" else -1, item))
     return [item for _, item in sorted(visible, key=lambda pair: pair[0])]
+
+
+def request_review(row):
+    import tempfile
+    if not row or len(row) < 9:
+        raise ValueError("请选择运行中或近期完成的普通会话")
+    # Keep the private reply address short enough for macOS Unix sockets.
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory, socket.socket(
+            socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+        client.bind(directory + "/reply")
+        client.settimeout(2)
+        client.sendto(json.dumps(["tasks", "review", [row[0], row[8]]]).encode(), SOCK)
+        result = json.loads(client.recv(4096))
+        if "error" in result:
+            raise ValueError(result["error"])
+        return "review:" + result["key"] if result["key"] else row[0]
+
+
+def handle_review(ui, control, address, args):
+    block, token = args
+    try:
+        result = {"key": ui.reviews.request(block, token, ui.agents.get(block))}
+    except ValueError as exc:
+        result = {"error": str(exc)}
+    control.sendto(json.dumps(result).encode(), address)
 
 
 def overview():
@@ -1144,13 +1176,13 @@ def overview():
             items.sort(key=lambda item: item.partition("\t")[0] != selected)
         mode = "仅待验收" if pending_only else "Agent 概览"
         header = (f"{mode}  {len(items)}/{len(rows)}  ·  待验收 {len(records)}{warning}"
-                  "\nEnter 跳转    Ctrl-G Gitu    Ctrl-N Neovim    Ctrl-T 验证"
+                  "\nEnter 跳转    Ctrl-G Gitu    Ctrl-N Neovim    Ctrl-T 验证    Ctrl-B 加入验收"
                   "\nCtrl-P 切换待验收    Tab 多选    Ctrl-X 验收    Ctrl-V 详情    Ctrl-R 刷新")
         result = subprocess.run([
             "fzf", "--read0", "--ansi", "--layout=reverse", "--no-sort", "--highlight-line",
             "--delimiter=\t", "--with-nth=2..", "--accept-nth=1", "--gap=1",
             "--header", header, "--prompt=搜索任务或消息 › ", "--query", query,
-            "--print-query", "--expect=ctrl-r,ctrl-p,ctrl-g,ctrl-n,ctrl-t,ctrl-v,ctrl-x", "--multi",
+            "--print-query", "--expect=ctrl-r,ctrl-p,ctrl-g,ctrl-n,ctrl-t,ctrl-v,ctrl-x,ctrl-b", "--multi",
         ], input="\0".join(items), text=True, stdout=subprocess.PIPE)
         if result.returncode == 130:
             return None
@@ -1177,6 +1209,11 @@ def overview():
                 continue
             if len(keys) != 1:
                 raise ValueError("多选仅支持 Ctrl-X 验收")
+            if shortcut == "ctrl-b":
+                if record:
+                    raise ValueError("此任务已在待验收队列中")
+                selected = request_review(live[key])
+                continue
             if record and not shortcut and not warning:
                 # A new turn can start while the picker is open.
                 live = {row[0]: row for row in task_rows()}
@@ -1291,9 +1328,12 @@ def serve(pool, review_pool):
                     continue
                 if key.fileobj is control:
                     try:
-                        packet = json.loads(control.recv(4096))
+                        payload, address = control.recvfrom(4096)
+                        packet = json.loads(payload)
                         if isinstance(packet, dict):
                             scans.hook(ui, packet)
+                        elif packet[:2] == ["tasks", "review"] and address:
+                            handle_review(ui, control, address, packet[2])
                         else:
                             if packet[0] == "rex.title" and scans.future:
                                 scans.renamed.add(packet[1])

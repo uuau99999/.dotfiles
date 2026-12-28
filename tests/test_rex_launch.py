@@ -64,6 +64,39 @@ class Launcher(unittest.TestCase):
         self.assertNotIn(task, str(rex.call_args))
         self.assertNotIn(task, json.dumps(result))
 
+    def test_deployed_tracking_commands_without_listener(self):
+        root = Path(__file__).resolve().parents[1] / ".config"
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            bindir = home / ".local/bin"
+            bindir.mkdir(parents=True)
+            script = bindir / "ai"
+            script.symlink_to(root / "rex/ai")
+            (bindir / "rex_dispatch.py").symlink_to(root / "sketchybar/plugins/rex_dispatch.py")
+            env = dict(os.environ, HOME=tmp, REX_BLOCK="block:parent")
+            task = "block:child"
+            with patch.dict(os.environ, env):
+                api = runpy.run_path(str(bindir / "rex_dispatch.py"))
+                api["register"](dict(client="grok", block_id=task), os.getpid())
+
+            def command(code, *args, stdin=None):
+                result = subprocess.run([script, *args], env=env, input=stdin, text=True,
+                                        capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, code, result.stderr)
+                return json.loads(result.stdout)
+
+            self.assertEqual(command(0, "status")["tasks"][0]["task_id"], task)
+            self.assertTrue(command(124, "wait", task, "--timeout", "0")["timed_out"])
+            self.assertFalse(command(4, "result", task)["ok"])
+            self.assertFalse(command(2, "wait", task, "--timeout", "nan")["ok"])
+            self.assertFalse(command(2, "report", stdin="wrong caller")["ok"])
+            env.update(REX_BLOCK=task, REX_DISPATCH_ID=task)
+            self.assertTrue(command(0, "report", stdin="ready")["ok"])
+            env.update(REX_BLOCK="block:parent")
+            self.assertTrue(command(0, "wait", task)["ok"])
+            self.assertEqual(command(0, "result", task)["tasks"][0]["summary"], "ready")
+            self.assertNotIn("summary", command(0, "status")["tasks"][0])
+
     def test_initial_prompt_is_one_argument(self):
         task = "--unsafe\n$(touch should-not-run)"
         for key, agent in (("codex", None), ("cursor", None), ("claude", None),
@@ -122,31 +155,62 @@ class Launcher(unittest.TestCase):
             rule = Path(tmp) / ".config/rex/title-rule.md"
             rule.parent.mkdir(parents=True)
             rule.write_text(helper.with_name("title-rule.md").read_text())
-            for directory in (".codex", ".grok", ".config/opencode"):
+            clients = {".codex": "codex", ".grok": "grok", ".config/opencode": "opencode"}
+            for directory in clients:
                 path = Path(tmp) / directory / "AGENTS.md"
                 path.parent.mkdir(parents=True)
-                path.write_text("Existing notes")
+                path.write_text("Existing notes\n<!-- rex-title:start -->\nOld rule\n<!-- rex-title:end -->\nUser notes")
             install()
             install()
-            for path in Path(tmp).rglob("AGENTS.md"):
-                self.assertTrue(path.read_text().startswith("Existing notes"))
-                self.assertEqual(path.read_text().count(rule.read_text().strip()), 1)
+            for directory, client in clients.items():
+                text = (Path(tmp) / directory / "AGENTS.md").read_text()
+                self.assertTrue(text.startswith("Existing notes"))
+                self.assertTrue(text.endswith("User notes"))
+                self.assertNotIn("Old rule", text)
+                self.assertEqual(text.count(f"The current host client is `{client}`."), 1)
+                self.assertEqual(text.count(rule.read_text().strip()), 1)
 
-    def test_cursor_outside_rex_receives_only_dispatch_guidance(self):
+    def test_dispatch_policy_covers_all_clients_and_claude_skill(self):
+        root = Path(__file__).resolve().parents[1]
+        rule = (root / ".config/rex/title-rule.md").read_text()
+        self.assertIn("Default to `~/.local/bin/ai dispatch CLIENT`", rule)
+        self.assertIn("native subagents", rule)
+        self.assertIn("Never delegate a received handoff", rule)
+        for key in self.main.__globals__["CLIENTS"]:
+            self.assertIn(key, rule)
+        self.assertIn("@~/.config/rex/title-rule.md", (root / ".claude/CLAUDE_GLOBAL.md").read_text())
+        skill = (root / ".claude/skills/rex-agent/SKILL.md").read_text()
+        self.assertIn("ai dispatch claude", skill)
+        for flag in ("--session LABEL", "--branch BRANCH", "--dry-run", "ai wait", "ai result"):
+            self.assertIn(flag, rule)
+            self.assertIn(flag, skill)
+
+    def test_cursor_receives_shared_dispatch_policy_inside_and_outside_rex(self):
         helper = Path(__file__).resolve().parents[1] / ".config/sketchybar/plugins/rex_activity.py"
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, REX_BLOCK=""):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, GROK_HOOK_EVENT=""):
             rule = Path(tmp) / ".config/rex/title-rule.md"
             rule.parent.mkdir(parents=True)
-            rule.write_text("ai dispatch")
+            rule.write_text((helper.parents[2] / "rex/title-rule.md").read_text())
             report = runpy.run_path(str(helper))["report"]
-            for event, child in (("sessionStart", False), ("beforeSubmitPrompt", False),
-                                 ("beforeSubmitPrompt", True), ("preToolUse", False)):
-                data = dict(hook_event_name=event, subagent_id=child)
-                with patch("sys.stdin", io.StringIO(json.dumps(data))), patch("socket.socket") as sock:
-                    result = report("Cursor")
-                sock.assert_not_called()
-                expected = None if child or event == "preToolUse" else {"additional_context": "ai dispatch"}
-                self.assertEqual(result, expected)
+            report.__globals__["cursor_pid"] = Mock(return_value=42)
+            for block in ("", "block:picker"):
+                for event, child in (("sessionStart", False), ("beforeSubmitPrompt", False),
+                                     ("beforeSubmitPrompt", True), ("preToolUse", False)):
+                    if block and event == "preToolUse":
+                        continue
+                    data = dict(hook_event_name=event, subagent_id=child, session_id="session:caller")
+                    with patch.dict(os.environ, REX_BLOCK=block), \
+                            patch("sys.stdin", io.StringIO(json.dumps(data))), patch("socket.socket") as sock:
+                        result = report("Cursor")
+                    if not block or child:
+                        sock.assert_not_called()
+                    if child or event == "preToolUse":
+                        self.assertIsNone(result)
+                    else:
+                        context = result["additional_context"]
+                        self.assertIn("The current host client is `cursor`.", context)
+                        self.assertTrue(context.endswith(rule.read_text().strip()))
+                        self.assertEqual("REX_BLOCK is set." in context, bool(block))
 
     @patch("shutil.which", return_value="/tmp/agent tools/codex")
     @patch("subprocess.run")

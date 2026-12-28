@@ -19,7 +19,9 @@ Codex, Cursor, Claude and Grok should read only the linked guides relevant to th
 | Task or path | Guide |
 |---|---|
 | Install, rebuild, packages, defaults, platform split, `nix/**` | [Nix](nix/AGENTS.md) and the affected app below |
-| Rex keys, titles, worktrees, agent launcher, `tests/test_rex_worktree.py`, `tests/test_rex_launch.py` | [Rex](.config/rex/AGENTS.md) |
+| Rex keys, titles, worktrees, agent launcher, `docs/rex.md`, `tests/test_rex_worktree.py`, `tests/test_rex_launch.py` | [Rex](.config/rex/AGENTS.md) |
+| Shared subagent policy, `title-rule.md`, Claude `rex-agent` skill | [Rex](.config/rex/AGENTS.md) and [Clients](docs/agents/clients.md) |
+| Dispatch tracking, `ai status/wait/result/report`, `rex_dispatch.py` | [Rex](.config/rex/AGENTS.md) and [SketchyBar](docs/agents/sketchybar.md) |
 | tmux and its helpers | [tmux](.config/tmux/AGENTS.md) and [Rex](.config/rex/AGENTS.md) for shared pickers |
 | Status bar, media, workspace indicators, agent hooks, `tests/test_rex_agents.py` | [SketchyBar](docs/agents/sketchybar.md) and [Rex](.config/rex/AGENTS.md) for navigation |
 | Hammerspoon, Spaceman, window routing | [Desktop](docs/agents/desktop.md) |
@@ -35,7 +37,7 @@ Review the diff against [README.md](README.md), this index and affected guides o
 
 - For layout, modules and installation, update the README and the [Nix architecture and commands](nix/AGENTS.md). Update this index when routing changes.
 - For packages, keybindings, aliases, workspace routing, troubleshooting or deployment changes, update the affected guide and user-facing README sections. Keep breaking deployment constraints visible here.
-- Document new hooks, skills and internal behavior in the relevant guide. Include manual steps in the README. Keep [.claude/CLAUDE.md](.claude/CLAUDE.md) project-local and [.claude/CLAUDE_GLOBAL.md](.claude/CLAUDE_GLOBAL.md) global.
+- Document new hooks, skills and internal behavior in the relevant guide. Include manual steps in the README. Keep the [Rex user guide](docs/rex.md) in sync with changes to shortcuts, dispatch and reviews. Keep [.claude/CLAUDE.md](.claude/CLAUDE.md) project-local and [.claude/CLAUDE_GLOBAL.md](.claude/CLAUDE_GLOBAL.md) global.
 - For purely cosmetic edits, lockfiles, assets, comments or planning notes with no workflow impact, explicitly explain any skipped documentation update in the reply. When unsure, update the docs.
 
 ## Verification

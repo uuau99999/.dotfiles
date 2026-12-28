@@ -13,6 +13,7 @@ import tempfile
 from time import monotonic, time
 
 import rex_changes as changes
+import rex_dispatch as dispatch
 
 CONFIG = Path.home() / ".config/rex/worktree-checks.json"
 OPENED = object()
@@ -135,6 +136,7 @@ def update(path, batch, first=False):
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
             json.dump(data, out)
         os.replace(out.name, path)
+        dispatch.verification(data["block"], data, path.stem)
 
 
 def summary(batch):

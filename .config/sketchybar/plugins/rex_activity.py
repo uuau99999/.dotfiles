@@ -157,7 +157,7 @@ def cursor_title_context(data):
         return
     if rule:
         prefix = "Rex terminal: REX_BLOCK is set. " if os.getenv("REX_BLOCK") else ""
-        return {"additional_context": prefix + rule}
+        return {"additional_context": prefix + "The current host client is `cursor`.\n\n" + rule}
 
 
 def report(app):

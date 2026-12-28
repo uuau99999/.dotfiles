@@ -17,6 +17,7 @@
     source = ../../.config/rex/ai;
     executable = true;
   };
+  home.file.".local/bin/rex_dispatch.py".source = ../../.config/sketchybar/plugins/rex_dispatch.py;
 
   home.file.".local/bin/rex-worktree" = {
     source = ../../.config/rex/rex-worktree;

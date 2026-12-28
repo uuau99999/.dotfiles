@@ -2,12 +2,12 @@
 
 - Config lives in `.config/rex/init.lua`, deployed as a **read-only** symlink. Edit in-repo, then rebuild.
 
-For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the task socket and dashboard rendering see [SketchyBar](../../docs/agents/sketchybar.md).
+Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the task socket and dashboard rendering see [SketchyBar](../../docs/agents/sketchybar.md).
 
 ## Task titles
 
 - The current agent proposes titles using `.config/rex/title-rule.md`.
-  Home Manager merges a marked section into regular Codex/Grok/OpenCode AGENTS files after linking, skipping symlinks.
+  Home Manager merges the host client key and shared rule into a marked section in regular Codex/Grok/OpenCode AGENTS files after linking, skipping symlinks.
   Claude imports the rule and Cursor receives it via `sessionStart` and `beforeSubmitPrompt`. Outside Rex, supply instructions without activity reporting.
   Resumed chats skip startup.
   Keep the submit reminder independent of SketchyBar availability and never override other hook decisions.
@@ -50,10 +50,17 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
 
 ## Agent dispatch
 
-- `ai dispatch CLIENT` with either `--branch NAME` or `--session LABEL` is the noninteractive handoff described in `title-rule.md`. Only dispatch work explicitly delegated by the user. Use a minimal task from stdin, preserve native permission checks and leave the caller's session in focus.
+- Use `ai dispatch CLIENT` by default for authorized subagents across all five clients. Follow `title-rule.md` for user requests and permitted agent-initiated delegation. Use the requested client or default to the caller's host client. Respect native-only and no-delegation requests. Never recursively delegate a handoff, duplicate a native invocation, or treat a branch request alone as delegation.
+- Honor the requested workspace. Prefer `--session LABEL` for investigation or access to uncommitted files and distinct `--branch NAME` worktrees for implementation in Git. Use a minimal task from stdin, preserve native permission checks and leave the caller's session in focus.
 - Use `--dry-run` to preview. Resolve an exact base commit or an unused existing branch. Keep creation separate from the interactive panel's checkout reuse. Never force, fetch, run Init, select a visible session or retry automatically.
 - Always use `rex new` and the initial window's first block ID. Never reuse a session or add a second tab for dispatch. Cache only branch mode sessions by worktree. Session mode shares files and requires no repository. Reject duplicate labels. Claude alone accepts `--agent NAME` for a named role. See [client rules](../../docs/agents/clients.md) for the Claude skill. Send task text through a private one-shot local socket only to the returned Rex block. Never send keystrokes to an existing terminal. Keep prompt text out of saved Rex commands, receipts and review metadata. The client receives an initial prompt via argv. A launch receipt does not imply task completion.
 - Exercise with fake clients, temporary repositories and an isolated Rex server. Check exact block IDs, unchanged focus and failure recovery.
+
+## Dispatch tracking
+
+- `ai status`, `ai wait` and `ai result` read the shared `rex_dispatch.py` module. Register the initial block ID as the task ID before sending the task. Scope implicit listings to the parent block or external invoking directory. Only wait on explicit IDs. Preserve request order and stop for blocked tasks without switching focus.
+- Pass `REX_DISPATCH_ID` to the new client. Accept one explicit UTF-8 report from the matching block using `ai report` or `ai report --failed`. Never collect arbitrary terminal output or incoming prompts. Tests must use temporary state directories, synthetic reports and stub executables.
+- Keep exact turn and verification matching in the [SketchyBar guide](../../docs/agents/sketchybar.md). Loading a result must never accept a review or mark it read.
 
 ## Worktrees
 
@@ -78,6 +85,7 @@ For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the
 - `prefix+a` opens a fresh `agent-overview` layer via `tmux-sessionizer --rex-overview`.
   Use two-line fzf records with full hidden block IDs.
   Hide ordinary idle and completed rows after 30 minutes only in this view. Keep pending reviews until explicit Ctrl-X confirmation. Reading and accepting are independent. Ctrl-P toggles pending-only mode. Tab marks exact turns for Ctrl-X. Reject mixed batches and keep other actions single-select. Preserve the query across refresh and filter changes.
+  Only the first completion of an `ai dispatch` task enters the queue automatically, including an analysis with no edits. Ctrl-B adds one ordinary turn or marks a running or blocked turn for review at completion. Use the listener's exact turn token, reject stale selections and preserve unread state.
   Ctrl-G and Ctrl-N open Gitu and Neovim in the recorded directory. Return to the overview and preserve the query after those tools exit.
   Ctrl-T offers named presets from `~/.config/rex/worktree-checks.json` and custom argv. Confirm before launching a Verify tab in the invoking Rex session. Run presets at the actual worktree root using the primary path for configuration only. Custom commands use the task directory. Close the picker on launch.
   Ctrl-V displays the latest verification results and the saved worktree comparison for a pending review, even offline. Keep the latest public message alongside the compact Git summary.

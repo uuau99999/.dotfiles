@@ -4,15 +4,15 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
-import tempfile
+from threading import Lock
 from time import time
 from urllib.parse import unquote, urlsplit
 
 import rex_changes as changes
 import rex_checks as checks
+import rex_dispatch as dispatch
 
-DIRECTORY = Path.home() / ".local/state/rex/reviews"
+DIRECTORY = dispatch.ROOT.parent / "reviews"
 
 
 def working_directory(rex, bid):
@@ -37,54 +37,93 @@ def observe(rex, block, partial):
     return cwd, changes.baseline(cwd, partial)
 
 
-def save(block, app, finished, elapsed, status_time, observation):
-    # Only these fields may cross the disk boundary. Never serialize a hook or a task row.
-    cwd, start = observation.result()
-    record = dict(block=block, app=app, finished=finished, elapsed=elapsed, status_time=status_time,
-                  cwd=cwd)
-    summary = changes.summarize(start, finished)
-    if summary:
-        if (not summary.get("warning") and summary.get("partial") is False
-                and summary.get("files") == 0 and summary.get("commits") == 0):
-            # Keep the live completion and unread marker without a durable review.
-            return ""
-        record["git"] = summary
-    try:
-        DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=DIRECTORY, delete=False) as stream:
-            json.dump(record, stream)
-        path = Path(stream.name)
-        path.rename(path.with_suffix(".json"))
-        return path.name
-    except OSError as exc:
-        print(f"Cannot save Rex review: {exc}", file=sys.stderr, flush=True)
-        return ""
+class Turn:
+    """Keep one local snapshot per live pane. Never carry a request across turns."""
+
+    def __init__(self, observation=None):
+        self.token = os.urandom(16).hex()
+        self.observation = observation
+        self.completed = None
+        self.lock = Lock()
+        self.requested = False
+        self.record = None
+        self.key = ""
+
+    def publish(self):
+        # Serialize a late manual request with the worker finishing the same turn.
+        if self.requested and self.record and not self.key:
+            self.key = dispatch.save_review(DIRECTORY, self.record)
+            if not self.key:
+                self.requested = False
+        return self.key
+
+    def finish(self, rex, block, app, elapsed, status_time, finished, automatic):
+        if self.observation:
+            cwd, start = self.observation.result()
+            summary = changes.summarize(start, finished)
+            self.observation = None
+        else:
+            # An idle pane discovered on startup has no trustworthy Git baseline.
+            cwd, summary = working_directory(rex, block), None
+        record = dict(block=block, app=app, finished=finished, elapsed=elapsed,
+                      status_time=status_time, cwd=cwd)
+        if summary:
+            record["git"] = summary
+        with self.lock:
+            self.record = record
+            self.requested |= automatic
+            key = self.publish()
+        if automatic:
+            dispatch.complete(block, status_time, key, summary)
+        return key
 
 
 class Recorder:
-    """Only the listener touches the per-block map. Workers handle immutable snapshots."""
+    """Only the listener replaces entries. Workers retain their original turn."""
 
     def __init__(self, pool, rex):
         self.pool = pool
         self.rex = rex
-        self.observations = {}
-        self.completed = {}
+        self.turns = {}
 
     def clear(self, block):
-        self.observations.pop(block, None)
-        self.completed.pop(block, None)
+        self.turns.pop(block, None)
 
     def start(self, block, partial=False):
-        self.clear(block)
-        self.observations[block] = self.pool.submit(observe, self.rex, block, partial)
+        self.turns[block] = Turn(self.pool.submit(observe, self.rex, block, partial))
 
-    def finish(self, block, app, elapsed, status_time):
-        observation = self.observations.pop(block)
-        self.completed[block] = self.pool.submit(save, block, app, time(), elapsed, status_time, observation)
+    def finish(self, block, app, elapsed, status_time, automatic):
+        turn = self.turns[block]
+        turn.completed = self.pool.submit(turn.finish, self.rex, block, app, elapsed, status_time,
+                                          time(), automatic)
 
-    def key(self, block):
-        future = self.completed.get(block)
-        return future.result() if future and future.done() else ""
+    def marker(self, block, status_time):
+        if block not in self.turns and status_time is not None:
+            self.turns[block] = Turn()
+        turn = self.turns.get(block)
+        if not turn:
+            return []
+        # Native timestamps are a fallback only for panes rediscovered after restart.
+        # Two observed turns can share a coarse hook timestamp.
+        marker = turn.key or ("" if turn.completed else status_time)
+        return [marker, turn.token, turn.requested]
+
+    def request(self, block, token, current):
+        turn = self.turns.get(block)
+        if not turn or token != turn.token or not current:
+            raise ValueError("当前轮次已变化，请刷新后重新选择")
+        with turn.lock:
+            if turn.key:
+                return turn.key
+            turn.requested = True
+            if turn.record:
+                if not turn.publish():
+                    raise ValueError("无法保存待验收记录")
+            elif not turn.completed and not turn.observation:
+                stamp = current["since"]
+                turn.completed = self.pool.submit(turn.finish, self.rex, block, current["app"],
+                                                  None, stamp, stamp, False)
+            return turn.key
 
 
 def pending():
@@ -93,7 +132,8 @@ def pending():
         try:
             data = json.loads(path.read_text())
             if (isinstance(data, dict) and all(isinstance(data.get(k), str) for k in ("block", "app", "cwd"))
-                    and isinstance(data.get("elapsed"), int) and isinstance(data.get("finished"), (int, float))
+                    and "elapsed" in data and isinstance(data["elapsed"], (int, type(None)))
+                    and isinstance(data.get("finished"), (int, float))
                     and 0 < data["finished"] < 1e11 and isinstance(data.get("status_time"), (int, float))):
                 records[path.stem] = data
         except (ValueError, OSError):
@@ -111,7 +151,10 @@ def combine(rows, records):
         if isinstance(key, (int, float)):
             key = restored.get((row[0], row[2], key), "")
         if not key:
-            live.append(row[:7])
+            item = row[:7]
+            if len(row) > 9 and row[9]:
+                item[6] = ("正在加入验收" if row[7] is not None else "本轮完成后加入验收") + "  ·  " + item[6]
+            live.append(item)
         elif key in records and records[key]["block"] == row[0]:
             linked[key] = row
         # A saved key absent from the queue has been manually accepted.
@@ -131,9 +174,12 @@ def combine(rows, records):
             snippet = f"{verification}  ·  {snippet}"
             if verification.startswith(("验证失败", "验证中断")):
                 status += "·" + verification[:4]
-        minutes, seconds = divmod(record["elapsed"], 60)
+        duration = "—"
+        if record["elapsed"] is not None:
+            minutes, seconds = divmod(record["elapsed"], 60)
+            duration = f"{minutes:02}:{seconds:02}"
         review_rows.append(["review:" + key, status, record["app"], (row and row[3]) or label,
-                            f"{stamp}  {title}", f"{minutes:02}:{seconds:02}", snippet])
+                            f"{stamp}  {title}", duration, snippet])
     active = [row for row in live if row[1] not in ("完成", "空闲", "未查看")]
     resting = [row for row in live if row[1] in ("完成", "空闲", "未查看")]
     return active + review_rows + resting
