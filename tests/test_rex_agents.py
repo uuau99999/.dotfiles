@@ -416,6 +416,36 @@ class Reviews(unittest.TestCase):
         self.assertEqual(result["review_key"], key)
         self.assertEqual(list(rex.reviews.pending()), [key])
 
+    def test_cursor_dispatch_can_recover_stop_only_from_exact_owner(self):
+        task = self.register(client="cursor")
+        pid = os.getpid()
+        self.ui.fallback[task] = dict(app="Cursor", state="idle", owner=("Cursor", pid))
+        self.ui.refresh(task)
+        packet = dict(block=task, app="Cursor", event="Stop", session="child")
+        for sender in (None, pid + 1):
+            self.ui.activity(dict(packet, cursor_pid=sender))
+            self.assertEqual(rex.dispatch.read_task(task)["state"], "launched")
+        self.ui.activity(dict(packet, cursor_pid=pid))
+        receipt = rex.dispatch.read_task(task)
+        self.assertEqual(receipt["state"], "completed")
+        row, = self.rows()
+        self.assertEqual(row[0], "review:" + receipt["review_key"])
+        self.assertEqual(next(self.ui.task_rows())[10], pid)
+
+    def test_report_before_listener_finish_reuses_single_review(self):
+        task = self.register()
+        self.state("working", pid=os.getpid())
+        with patch.dict(os.environ, REX_BLOCK=task, REX_DISPATCH_ID=task), \
+                patch.object(rex.dispatch, "live_rows", return_value=None), \
+                patch("sys.stdin", io.TextIOWrapper(io.BytesIO(b"finished"))):
+            rex.dispatch.report(False)
+        self.state("done", pid=os.getpid())
+        key = self.ui.reviews.turns[task].completed.result(timeout=5)
+        self.assertEqual(key, rex.dispatch.read_task(task)["review_key"])
+        row, = self.rows()
+        self.assertEqual(row[0], "review:" + key)
+        self.assertEqual(len(rex.reviews.pending()), 1)
+
     def test_dispatch_wait_handles_input_timeout_and_lost_owner(self):
         task = self.register()
         self.state("idle")
@@ -560,6 +590,25 @@ class Reviews(unittest.TestCase):
             key = turn.completed.result(timeout=5)
         self.assertEqual(rex.reviews.pending()[key]["git"], {"warning": "partial"})
         self.assertFalse(self.ui.reviews.turns["block:1"].requested)
+
+    def test_overview_keep_for_dispatch_and_pending_review(self):
+        bid = self.register()
+        self.state("working")
+        for target in ("live", "review"):
+            if target == "review":
+                self.state("done")
+                key = self.ui.reviews.turns[bid].completed.result(timeout=5)
+                with rex.dispatch.edit(rex.dispatch.path_for(bid)) as data:
+                    data["keep"] = False
+            selected = bid if target == "live" else "review:" + key
+            with patch.object(rex, "task_rows", side_effect=lambda: list(self.ui.task_rows())), \
+                    patch.object(subprocess, "run", side_effect=[
+                        subprocess.CompletedProcess([], 0, f"Codex\nctrl-k\n{selected}\n"),
+                        subprocess.CompletedProcess([], 130)]) as run:
+                rex.overview()
+            self.assertTrue(rex.dispatch.read_task(bid)["keep"])
+            self.assertIn("ctrl-k", " ".join(run.call_args.args[0]))
+            self.assertIn("已保留派发终端", " ".join(run.call_args.args[0]))
 
     def test_overview_manual_review_via_listener(self):
         control = Mock()

@@ -103,8 +103,9 @@ def accept(selected):
         for path, expected in selected.items():
             if not path.is_file() or json.loads(path.read_text()) != expected:
                 raise ValueError("任务或验证结果已变化，请刷新后重新确认")
-        for path in selected:
+        for path, record in selected.items():
             path.unlink()
+            dispatch.accepted(record["block"], path.stem)
 
 
 def running(batch):

@@ -97,6 +97,12 @@ class Recorder:
         turn.completed = self.pool.submit(turn.finish, self.rex, block, app, elapsed, status_time,
                                           time(), automatic)
 
+    def restore(self, block, key):
+        # An offline report or a query may have recorded this turn before the UI.
+        if block not in self.turns:
+            self.turns[block] = Turn()
+        self.turns[block].key = key
+
     def marker(self, block, status_time):
         if block not in self.turns and status_time is not None:
             self.turns[block] = Turn()

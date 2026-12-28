@@ -145,9 +145,10 @@ def main(cwd, ref=None):
     print(target, label, session_file(target), sep="\t")
 
 
-def session_file(target):
+def session_file(target, *, create=True):
     cache = Path.home() / ".cache/rex-worktrees"
-    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if create:
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     return cache / hashlib.sha256(str(target).encode()).hexdigest()
 
 
@@ -165,7 +166,7 @@ def sessions():
 
 def cached_id(target):
     try:
-        return session_file(target).read_text().strip()
+        return session_file(target, create=False).read_text().strip()
     except FileNotFoundError:
         return ""
 
@@ -183,13 +184,81 @@ def open_session(target, label, command=None):
     return sid, label
 
 
+def worktree_root(directory):
+    try:
+        return Path(git(directory, "rev-parse", "--show-toplevel", timeout=2)).resolve()
+    except ValueError:
+        return directory.resolve()
+
+
+def dispatch_target(cwd, result):
+    """Prefer the caller, then a verified cached session, then a unique live checkout."""
+    root = worktree_root(cwd)
+    parent = os.getenv("REX_BLOCK")
+    cached = cached_id(root)
+    live = sessions()
+    if parent:
+        try:
+            origin = json.loads(rex("block", "inspect", parent, "-s", parent, "--json"))["session_id"]
+        except (ValueError, KeyError):
+            origin = None
+    else:
+        origin = None
+    hits = []
+    roots = {}
+    for sid in dict.fromkeys([origin, cached, *live]):
+        if sid not in live:
+            continue
+        try:
+            blocks = json.loads(rex("block", "ls", "-s", sid, "--json"))["blocks"]
+        except (ValueError, KeyError):
+            continue
+        for block in blocks:
+            bid = block["block_id"]
+            if sid == origin and bid != parent:
+                continue
+            try:
+                proc = json.loads(rex("block", "call", "process", "-s", sid, "-b", bid))
+                path = (proc.get("foreground") or proc.get("child") or {}).get("cwd")
+                if not path or not os.path.isabs(path) or not Path(path).is_dir():
+                    continue
+                if path not in roots:
+                    roots[path] = worktree_root(Path(path))
+                if roots[path] == root:
+                    hits.append(sid)
+                    break
+            except (ValueError, OSError, subprocess.SubprocessError):
+                continue
+        if hits and sid in (origin, cached):
+            break
+    if len(hits) > 1:
+        raise ValueError("多个会话匹配工作树，请从目标会话中派发或指定 --session")
+    if hits:
+        result.update(placement="tab", session_id=hits[0], label=live[hits[0]])
+    else:
+        label = result.get("label") or root.name or "agent"
+        if label.startswith("-") or not label.isprintable() or label in live.values():
+            raise ValueError("未找到匹配的工作树且会话名不可用，请用 --session 指定新名称")
+        result.update(placement="session", label=label)
+
+
 def dispatch_checkout(cwd, branch, base, existing, result, dry_run):
-    """Resolve a fresh checkout without guessing a remote or reusing a busy path."""
+    """Create a checkout or resolve a checked-out branch explicitly requested via --existing."""
     root, paths, refs = branches(cwd)
     local = "refs/heads/" + branch
     git(cwd, "check-ref-format", local)
-    if branch.startswith("-") or root.name.startswith("-") or local in paths:
-        raise ValueError("分支名或项目名无效，或该分支已被工作树占用")
+    if branch.startswith("-") or root.name.startswith("-"):
+        raise ValueError("分支名或项目名无效")
+    if existing and local in paths:
+        target = paths[local].resolve()
+        if (not target.is_dir() or worktree_root(target) != target
+                or git(target, "symbolic-ref", "HEAD") != local):
+            raise ValueError("已检出的工作树不匹配")
+        result.update(worktree=str(target), branch=branch, source=local, reuse_checkout=True,
+                      commit=git(target, "rev-parse", "HEAD"), label=f"{root.name}-{branch}")
+        return
+    if local in paths:
+        raise ValueError("该分支已被工作树占用，如需复用请指定 --existing")
     if existing:
         candidates = [local] if local in refs else [
             ref for ref in refs if ref.startswith("refs/remotes/") and ref.split("/", 3)[3] == branch]

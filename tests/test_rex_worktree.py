@@ -114,6 +114,40 @@ class WorktreeTests(unittest.TestCase):
         for key, _, _ in self.jobs:
             self.assertTrue((self.root / ".worktrees" / ("feat~ui-" + key) / ".git").exists())
 
+    def test_dispatch_matches_roots_and_rejects_ambiguous_sessions(self):
+        sub = self.root / "src"
+        sub.mkdir()
+        other = self.home / "other" / self.root.name
+        other.mkdir(parents=True)
+        self.git("-C", other, "init", "-q")
+        paths = {"session:caller": sub, "session:second": self.root, "session:other": other}
+
+        def rex(*args):
+            if args[0] == "ls":
+                return json.dumps({"sessions": [dict(session_id=sid, label=sid) for sid in paths]})
+            if args[:2] == ("block", "inspect"):
+                return json.dumps(dict(session_id="session:caller"))
+            if args[:2] == ("block", "ls"):
+                return json.dumps(dict(blocks=[dict(block_id="block:" + args[3].split(":")[1])]))
+            self.assertEqual(args[:3], ("block", "call", "process"))
+            return json.dumps(dict(foreground=dict(cwd=str(paths[args[4]]))))
+
+        def target(path):
+            result = {}
+            self.w["dispatch_target"](path, result)
+            return result["session_id"]
+
+        with patch.dict(self.w, rex=rex), patch.dict(os.environ, REX_BLOCK="block:caller"):
+            self.assertEqual(target(self.root), "session:caller")
+            self.assertEqual(target(other), "session:other")
+            os.environ.pop("REX_BLOCK")
+            with self.assertRaisesRegex(ValueError, "多个会话"):
+                target(sub)
+            self.w["session_file"](self.root).write_text("session:second")
+            self.assertEqual(target(sub), "session:second")
+            paths["session:second"] = other
+            self.assertEqual(target(sub), "session:caller")
+
     def test_dispatch_base_preview_and_duplicate(self):
         dispatch = self.w["dispatch_checkout"]
         base = self.git("rev-parse", "HEAD")
@@ -129,9 +163,12 @@ class WorktreeTests(unittest.TestCase):
         rex = MagicMock(return_value='{"sessions":[]}')
         with patch.dict(self.w, rex=rex):
             dispatch(*args, False)
-            for existing in (True, False):
-                with self.assertRaises(ValueError):
-                    dispatch(self.root, "task/foo", None, existing, {}, False)
+            with self.assertRaises(ValueError):
+                dispatch(self.root, "task/foo", None, False, {}, False)
+            reused = {}
+            dispatch(self.root, "task/foo", None, True, reused, False)
+            self.assertTrue(reused["reuse_checkout"])
+            self.assertEqual(reused["worktree"], result["worktree"])
         target = self.root / ".worktrees/task~foo"
         self.assertEqual(result["worktree"], str(target))
         self.assertNotIn("session_id", result)
@@ -144,7 +181,7 @@ class WorktreeTests(unittest.TestCase):
         self.git("remote", "add", "origin", str(self.home / "unused"))
         self.git("update-ref", "refs/remotes/origin/feat/demo", "HEAD")
         self.git("update-ref", "refs/remotes/other/feat/demo", "HEAD")
-        for branch in ("main", "feat/demo", "missing", "../bad"):
+        for branch in ("feat/demo", "missing", "../bad"):
             with self.assertRaises(ValueError):
                 dispatch(self.root, branch, None, True, {}, True)
         self.git("update-ref", "-d", "refs/remotes/other/feat/demo")

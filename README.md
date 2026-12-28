@@ -255,8 +255,9 @@ Prefix is also `C-q`. Auto Title names tabs/panes from cwd, git branch, and agen
 Press **Ctrl+Q**, release both keys, then press a letter. Enable **Remote Control** in Rex Settings → General for session switching.
 
 - Open a project with `prefix+p`, start a client with `prefix+b` and find it again with `prefix+a`. Use `prefix+j` for older idle agents.
-- Ask your agent to start a subagent. Codex, Claude Code, Cursor, Grok and OpenCode prefer `ai dispatch` for authorized delegation. Reviews share files. Development normally uses a separate worktree. Follow the result with [`ai status`, `ai wait` and `ai result`](docs/rex.md#track-a-dispatch).
-- In `prefix+a`, the first completed dispatch turn enters the review queue automatically. Ctrl+B adds an ordinary turn. Ctrl+P filters pending items, Ctrl+T runs checks, Ctrl+V shows details and Ctrl+X accepts after confirmation.
+- Ask your agent to start a subagent. Codex, Claude Code, Cursor, Grok and OpenCode prefer `ai dispatch` for authorized delegation. Workers sharing a worktree open in background tabs of the same session. Isolated development uses a separate worktree and session. Follow the result with [`ai status`, `ai wait` and `ai result`](docs/rex.md#track-a-dispatch).
+- In `prefix+a`, the first completed dispatch turn enters the review queue automatically. Ctrl+B adds an ordinary turn. Ctrl+K retains a worker. Ctrl+P filters pending items, Ctrl+T runs checks, Ctrl+V shows details and Ctrl+X accepts after confirmation.
+- The listener [reclaims finished workers](docs/rex.md#retain-or-reclaim-workers) after a grace period. Use `ai cleanup --dry-run` to preview or `ai keep TASK_ID` to retain one. Only an empty dispatch-created session is removed. Worktrees and results stay in place.
 
 | Keys | Action |
 |------|--------|

@@ -532,7 +532,10 @@ class Island:
         completed = not changed and old.get("state") in ACTIVE and r["state"] in ("done", "idle")
         automatic = False
         if self.reviews and (changed or not same or r.get("progress") != old.get("progress")):
-            automatic = bool(dispatch.transition(block, r, r["since"] if completed else None))
+            outcome = dispatch.transition(block, r, r["since"] if completed else None)
+            automatic = outcome is True
+            if isinstance(outcome, str) and outcome:
+                self.reviews.restore(block, outcome)
         if r["state"] in ACTIVE:
             self.completion_until = 0
         elif completed:
@@ -649,6 +652,9 @@ class Island:
                 sender = msg.get("cursor_pid")
                 if sender is not None and sender != pid:
                     return
+                if (event == "Stop" and sender == pid and fallback["state"] == "idle"
+                        and not fallback.get("session") and dispatch.cursor_stop_matches(bid, pid)):
+                    fallback["session"] = session
                 if sender is None and event != "Stop" and fallback.get("session") != session:
                     if cursor_store_owner(pid, session) is not True:
                         return
@@ -751,7 +757,9 @@ class Island:
             if self.reviews:
                 # Keep the first seven columns and the dispatch completion marker stable.
                 stamp = r["since"] if r["state"] in ("done", "idle") else None
-                row.extend(self.reviews.marker(bid, stamp))
+                marker = self.reviews.marker(bid, stamp)
+                if marker:
+                    row.extend([*marker, dispatch.owner_pid(r)])
             yield row
 
     def mouse(self, msg):
@@ -1157,6 +1165,7 @@ def overview():
     query = ""
     selected = None
     pending_only = False
+    notice = ""
     while True:
         warning = ""
         try:
@@ -1175,14 +1184,14 @@ def overview():
             # Keep the inspected task under the cursor when returning from a tool.
             items.sort(key=lambda item: item.partition("\t")[0] != selected)
         mode = "仅待验收" if pending_only else "Agent 概览"
-        header = (f"{mode}  {len(items)}/{len(rows)}  ·  待验收 {len(records)}{warning}"
-                  "\nEnter 跳转    Ctrl-G Gitu    Ctrl-N Neovim    Ctrl-T 验证    Ctrl-B 加入验收"
+        header = (f"{mode}  {len(items)}/{len(rows)}  ·  待验收 {len(records)}{warning}{notice}"
+                  "\nEnter 跳转    Ctrl-G Gitu    Ctrl-N Neovim    Ctrl-T 验证    Ctrl-B 加入验收    Ctrl-K 保留"
                   "\nCtrl-P 切换待验收    Tab 多选    Ctrl-X 验收    Ctrl-V 详情    Ctrl-R 刷新")
         result = subprocess.run([
             "fzf", "--read0", "--ansi", "--layout=reverse", "--no-sort", "--highlight-line",
             "--delimiter=\t", "--with-nth=2..", "--accept-nth=1", "--gap=1",
             "--header", header, "--prompt=搜索任务或消息 › ", "--query", query,
-            "--print-query", "--expect=ctrl-r,ctrl-p,ctrl-g,ctrl-n,ctrl-t,ctrl-v,ctrl-x,ctrl-b", "--multi",
+            "--print-query", "--expect=ctrl-r,ctrl-p,ctrl-g,ctrl-n,ctrl-t,ctrl-v,ctrl-x,ctrl-b,ctrl-k", "--multi",
         ], input="\0".join(items), text=True, stdout=subprocess.PIPE)
         if result.returncode == 130:
             return None
@@ -1191,6 +1200,7 @@ def overview():
         output = result.stdout.splitlines()
         if len(output) < 2:
             return None
+        notice = ""
         query, shortcut = output[:2]
         if shortcut in ("ctrl-r", "ctrl-p"):
             if shortcut == "ctrl-p":
@@ -1209,6 +1219,13 @@ def overview():
                 continue
             if len(keys) != 1:
                 raise ValueError("多选仅支持 Ctrl-X 验收")
+            if shortcut == "ctrl-k":
+                block = record["block"] if record else key
+                if not dispatch.path_for(block).is_file():
+                    raise ValueError("普通终端默认保留")
+                dispatch.keep(block, key[7:] if record else None)
+                notice = "  ·  已保留派发终端"
+                continue
             if shortcut == "ctrl-b":
                 if record:
                     raise ValueError("此任务已在待验收队列中")
@@ -1283,11 +1300,17 @@ def serve(pool, review_pool):
     ui = Island(ROOT / "cursor-running.json", reviews.Recorder(review_pool, rex))
     stream = None
     scans = Reconciler()
-    retry = check_at = 0
+    retry = check_at = cleanup_at = 0
+    cleanup_job = None
     bar_ready = False
     try:
         while True:
             now = monotonic()
+            if now >= cleanup_at and (not cleanup_job or cleanup_job.done()):
+                if cleanup_job and cleanup_job.exception():
+                    print(f"Dispatch cleanup failed: {cleanup_job.exception()}", file=sys.stderr)
+                cleanup_at = now + 30
+                cleanup_job = review_pool.submit(dispatch.cleanup, automatic=True)
             if now >= check_at:
                 # Reload temporarily removes items. Keep processing Rex events
                 # and redraw from scratch once the popup is registered again.

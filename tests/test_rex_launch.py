@@ -12,12 +12,14 @@ from unittest.mock import Mock, patch
 
 class Launcher(unittest.TestCase):
     def worktree_api(self):
-        return {key: Mock() for key in ("sessions", "session_file", "dispatch_checkout", "rex")}
+        return {key: Mock() for key in ("sessions", "session_file", "dispatch_checkout", "dispatch_target", "rex")}
 
     def setUp(self):
         helper = Path(__file__).resolve().parents[1] / ".config/rex/ai"
         self.main = runpy.run_path(str(helper))["main"]
-        env = patch.dict(os.environ, REX_BLOCK="block:picker")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = patch.dict(os.environ, REX_BLOCK="block:picker", HOME=tmp.name)
         env.start()
         self.addCleanup(env.stop)
 
@@ -45,6 +47,30 @@ class Launcher(unittest.TestCase):
             self.assertFalse(data["ok"])
             self.assertEqual(data["stage"], "session")
             self.assertNotIn("private task", failure.getvalue())
+
+    @patch("shutil.which", return_value="/bin/codex")
+    def test_background_tab_defaults_and_keep(self, which):
+        with patch("runpy.run_path") as load, patch("sys.stdout", new_callable=io.StringIO) as output:
+            api = load.return_value = self.worktree_api()
+            api["dispatch_target"].side_effect = lambda cwd, row: row.update(
+                placement="tab", session_id="session:source", label="source")
+            args = ["dispatch", "codex", "--task-name", "review", "--keep"]
+            self.main(args + ["--dry-run"])
+            api["rex"].assert_not_called()
+            api["rex"].return_value = json.dumps(dict(window_id="window:review", block_ids=["block:new"]))
+            with patch("socket.socket") as sock, patch("sys.stdin", io.TextIOWrapper(io.BytesIO(b"review"))):
+                worker = sock.return_value.__enter__.return_value.accept.return_value[0].__enter__.return_value
+                worker.makefile.return_value.__enter__.return_value.readline.return_value = b"block:picker\n"
+                with self.assertRaises(SystemExit):
+                    self.main(args)
+                worker.sendall.assert_not_called()
+            preview, failure = map(json.loads, output.getvalue().splitlines())
+            self.assertTrue(preview["keep"])
+            self.assertEqual(preview["placement"], "tab")
+            self.assertEqual(failure["block_id"], "block:new")
+            self.assertEqual(api["rex"].call_args.args[:6],
+                             ("window", "new", "-s", "session:source", "review", "--focus=false"))
+            api["dispatch_checkout"].assert_not_called()
 
     def test_dispatch_requires_matching_block_before_sending(self):
         task = "private handoff"
@@ -181,7 +207,7 @@ class Launcher(unittest.TestCase):
         self.assertIn("@~/.config/rex/title-rule.md", (root / ".claude/CLAUDE_GLOBAL.md").read_text())
         skill = (root / ".claude/skills/rex-agent/SKILL.md").read_text()
         self.assertIn("ai dispatch claude", skill)
-        for flag in ("--session LABEL", "--branch BRANCH", "--dry-run", "ai wait", "ai result"):
+        for flag in ("--task-name NAME", "--keep", "--session LABEL", "--branch BRANCH", "--dry-run", "ai wait", "ai result"):
             self.assertIn(flag, rule)
             self.assertIn(flag, skill)
 

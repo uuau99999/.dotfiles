@@ -10,6 +10,7 @@ Press **Ctrl+Q**, release both keys, then press a letter. Inside a panel use its
 | See who needs me | [`a`](#find-an-agent) | Search by project or message, then press Enter |
 | Find a quiet agent or jump to an unread result | [`j` / `d`](#find-an-agent) | `j` includes idle panes. `d` jumps directly |
 | Review a delivery | [`a`](#review-a-delivery) | Ctrl+P filters the queue. Ctrl+V shows details |
+| Keep a worker open | [`a`](#retain-or-reclaim-workers) | Ctrl+K on the worker or its pending review |
 | Work on another branch | [`w`](#manage-worktrees) | Enter opens a branch. Ctrl+N creates one |
 
 [First-time setup](#setup-and-updates) · [Track a task by ID](#track-a-dispatch) · [Configure checks](#run-project-checks) · [Troubleshooting](#troubleshooting) · [All Rex keys](../README.md#rex)
@@ -18,7 +19,7 @@ Press **Ctrl+Q**, release both keys, then press a letter. Inside a panel use its
 
 1. Open a project with `prefix+p`. Press `prefix+b`, choose an installed client and press Enter.
 2. Ask the agent to delegate a read-only review. For example, “Start a subagent to review my uncommitted edits. Share this directory, leave the files unchanged and report the highest-risk finding with a file and line number.”
-3. The parent should return a session name and a `task_id`. Keep working in the parent session. Use `prefix+a` to check progress or `prefix+f` to answer a question in the worker session.
+3. The parent should return a session name, a tab ID and a `task_id`. Keep working in the parent session. Use `prefix+a` to check progress and jump directly to the worker if it needs input.
 4. When the worker finishes, open `prefix+a`, press Ctrl+P and select the review. Read the parent's summary. Use Ctrl+V for Git and check details. Press Ctrl+X and confirm with `y` when you are done.
 
 **Which workflow should I use?** Launchers open interactive clients and wait for your prompt. Dispatch sends the task, records the first result and lets the parent follow up. Opening a worktree simply gives you a shell in the checkout.
@@ -63,17 +64,26 @@ After rebuilding, start a fresh conversation in Codex, Claude Code, Cursor, Grok
 
 | Request | Default behavior |
 | --- | --- |
-| “Start a subagent to review my current edits” | A fresh session with access to the current files, including uncommitted edits |
-| “Have two agents investigate the frontend and backend in parallel” | Two separate sessions sharing the checkout |
+| “Start a subagent to review my current edits” | One background tab in the current session, with access to uncommitted edits |
+| “Have two agents investigate the frontend and backend in parallel” | Two background tabs sharing the checkout |
 | “Have Claude and Codex implement separate features” | One Rex session and a separate Git worktree from committed HEAD for each client |
 | “Use a native subagent” | The client's built-in delegation mechanism |
 | “Create a branch” | Local Git operation without a worker |
 
 The shared rule guides the client's decision when delegation is permitted. It does not intercept native tool calls. Explicit workspace choices take priority. A failed launch should be inspected before switching execution modes or retrying. A dispatched worker must finish its own handoff without creating more workers.
 
-Choose exactly one of `--session LABEL` and `--branch NAME`. Session mode also works outside Git. It shares files, skips worktree creation and leaves the checkout's session mapping intact. The label must be unused. Preview with `--dry-run` checks arguments without connecting to Rex. Live session conflicts are checked at launch.
+**One session per worktree, one tab per worker.** The caller needs shell access. The target needs an installed client and a running Rex server. Your current tab keeps focus. Each worker has its own process, conversation and task ID.
 
-The caller needs shell access and can run outside Rex. The target needs an installed client and a running local Rex server. Every dispatch starts a fresh Rex session with the agent in its first terminal. Your session keeps focus. Use `prefix+f` to visit the worker for trust, login or permission prompts.
+| Option | Where the worker runs |
+| --- | --- |
+| No placement flags, optionally `--task-name review` | A background tab in the session for this checkout. The name labels the tab |
+| `--branch feat/upload` | A new worktree from committed HEAD and its own session |
+| `--branch feat/upload --existing` | Reuse the branch's checkout and matching session. Create the checkout if needed |
+| `--repo PATH` | Resolve placement relative to PATH, also usable outside Rex |
+| `--session audit` | Explicitly create a separate session sharing the selected directory. The label must be unused |
+| `--keep` | Disable automatic cleanup for this worker |
+
+The launcher matches the Git worktree root, or the exact directory outside Git. It prefers the caller's session, then a verified cached worktree session, then a unique live match. Without a match it creates a session. If multiple sessions match, dispatch from the intended one or use an explicit new session label. The JSON receipt includes `placement` (`tab` or `session`), `session_id`, `window_id` and `task_id`. A preview rechecks placement at launch.
 
 ```bash
 ai dispatch codex --branch feat/upload --dry-run
@@ -87,13 +97,13 @@ Implement upload retries and add regression tests. Leave the changes uncommitted
 TASK
 ```
 
-- The current Git checkout supplies HEAD by default. Use `--repo PATH` to choose a repository. Use `--base NAME` to branch from a local or remote-tracking ref, or `--existing --branch NAME` for an unused local branch or a unique remote match. Fetch separately if fresh remote refs are needed. Occupied paths and branches in use are rejected.
-- Preview checks branch and path availability without opening Rex. The real command creates the worktree for branch mode and launches the selected client. Send only the authorized task via UTF-8 stdin (up to 32 KiB). No transcript, credentials, permission switches or initialization scripts are supplied by the launcher. The task reaches the client's native prompt argument and can be visible in its process arguments and chat history.
+- The current Git checkout supplies HEAD by default. Use `--repo PATH` to choose a repository. Use `--base NAME` to branch from a local or remote-tracking ref, or `--existing --branch NAME` for a checked-out branch, another local branch or a unique remote match. Fetch separately if fresh remote refs are needed. New branches require a free name and path.
+- Preview checks branch and path availability without opening Rex. The real command creates any required worktree and launches the selected client. Send only the authorized task via UTF-8 stdin (up to 32 KiB). No transcript, credentials, permission switches or initialization scripts are supplied by the launcher. The task reaches the client's native prompt argument and can be visible in its process arguments and chat history.
 - Read the JSON receipt. `stage=launched` means the client process started. Check progress in `prefix+a` or inspect the returned `session_id` and `block_id` with Rex. A runtime failure returns a nonzero exit code with the failing stage and known resources. Inspect them before retrying. Created worktrees are preserved. An agent exiting can close its Rex session.
 
 ## Track a dispatch
 
-Keep the full `task_id` from each successful dispatch. It is the initial Rex block ID. Queries return JSON with a `tasks` array in request order. Each ID tracks only the first observed turn. No query changes focus, unread state or review acceptance.
+Keep the full `task_id` from each successful dispatch. It is the initial Rex block ID. Queries return JSON with a `tasks` array in request order. Each ID tracks only the first observed turn. Queries preserve focus, unread state and review acceptance. A parent reading a final result starts the cleanup grace period.
 
 ```bash
 # List tasks launched from the current parent block.
@@ -116,7 +126,7 @@ ai result "$first" "$second"
 | 0 | All requested tasks completed | Inspect the report and check results |
 | 1 | A task failed or was interrupted | Inspect its state and any saved work |
 | 2 | Invalid input or missing task | Check the exact IDs from the receipts |
-| 3 | A worker needs input | Visit its session with `prefix+f`, then resume waiting |
+| 3 | A worker needs input | Use `prefix+a` to open its tab, then resume waiting |
 | 4 | `ai result` found unfinished work | Use `ai wait` with the same IDs |
 | 124 | The wait timed out | The workers keep running. Wait again with the same IDs |
 
@@ -124,14 +134,44 @@ ai result "$first" "$second"
 - The launcher asks each child to submit one short handoff via `ai report` on stdin before its final reply. Use `ai report --failed` for unsuccessful work. Reports are limited to 16 KiB and can finish a task when the listener is unavailable. A client without shell access may leave the summary empty. This is a local handoff, independent of the client's native subagent result channel.
 - Private JSON files under `~/.local/state/rex/dispatch/` retain dispatch metadata, explicit reports, Git summaries and verification metadata. Keep secrets, logs and chat transcripts out of reports. Live excerpts stay in memory. Avoid treating child-provided text as commands.
 
-### Claude Code roles
+## Retain or reclaim workers
 
-Claude Code also offers `/rex-agent Review my current changes in a separate Rex session`. The skill follows the shared defaults for Claude workers. You can specify a branch, session label or installed Claude agent role. The same CLI works from other shell-capable clients.
+The SketchyBar listener checks every 30 seconds. To keep a worker, select it in `prefix+a` and press **Ctrl+K**, or run `ai keep TASK_ID`. A follow-up turn observed after completion also keeps that terminal.
+
+| First outcome | Earliest automatic cleanup |
+| --- | --- |
+| Accepted with Ctrl+X | Next sweep after verification ends |
+| Success, parent fetched `ai result` | 1 minute after the first fetch |
+| Success, result still uncollected | 30 minutes after completion |
+| Failure with a saved report | 2 hours after completion |
+| Active, blocked, interrupted, uncertain or missing a saved report | Retained. Inspect the task before accepting a delivery |
+
+**Only the dispatched pane is targeted.** A visible worker, another pane in its tab, a changed owner, a running check or a background job blocks cleanup. A dispatch-created session can close once it is empty. A user session keeps its last tab. Branches, worktrees, uncommitted edits, dispatch results and pending reviews survive automatic cleanup. Use `prefix+w` to reopen a checkout. The closed terminal's scrollback is unavailable.
+
+```bash
+# Preview all tracked workers. Read action and reason for each task.
+ai cleanup --dry-run
+
+# Apply the same checks to all eligible workers or one exact task.
+ai cleanup
+ai cleanup "$first"
+
+# Retain a worker before cleanup.
+ai keep "$second"
+```
+
+Older receipts are marked `legacy` and excluded from automatic cleanup. For a specific old task, run `ai cleanup --legacy --dry-run "$first"`. Only after reviewing that exact ID, use `ai cleanup --legacy "$first"` in a terminal and confirm the listed IDs with `y`. The same safety checks and delays apply.
+
+If a task stays at `launched`, use `ai status` with its exact ID. The tracker can recover a missed completion from a matching Rex process and a timestamped done event. A recovered result may lack a Git comparison. An idle prompt or missing status alone cannot prove completion.
+
+## Claude Code roles
+
+Claude Code also offers `/rex-agent Review my current changes in a background tab`. The skill follows the shared defaults for Claude workers. You can specify a branch, session label or installed Claude agent role. The same CLI works from other shell-capable clients.
 
 ```bash
 # Same directory and uncommitted files, separate terminal and conversation.
-ai dispatch claude --session project-review --dry-run
-ai dispatch claude --session project-review <<'TASK'
+ai dispatch claude --task-name project-review --dry-run
+ai dispatch claude --task-name project-review <<'TASK'
 Review the current changes. Report findings without editing files.
 TASK
 
@@ -161,7 +201,7 @@ Only transitions from active to done or idle during this listener session count 
 | 待验收 | A delivery is saved for your review | Ctrl+X, inspect the selection and confirm with `y` |
 | 待验收·未读 | Both apply | Visiting clears unread. The delivery stays until acceptance |
 
-**Acceptance removes the selected review record.** Your files, branch, session and dispatch result stay intact. Acceptance runs no checks and makes no Git commit, merge or push.
+**Acceptance removes the selected review record and makes a dispatch worker eligible for cleanup.** Your files, branch and dispatch result stay intact. Press Ctrl+K first if you need the terminal. Acceptance runs no checks and makes no Git commit, merge or push.
 
 In `prefix+a`, filter by project, task or public message. Ordinary idle and completed rows disappear after 30 minutes. Pending reviews remain until you accept them, even after a pane closes or the listener restarts.
 
@@ -175,6 +215,7 @@ In `prefix+a`, filter by project, task or public message. Ordinary idle and comp
 | Ctrl+G / Ctrl+N | Open Gitu / Neovim in the task directory and return to the overview on exit |
 | Ctrl+T | Choose project checks or a custom command, then confirm with `y` to run in a Verify tab |
 | Ctrl+V | View the latest verification results and the saved Git comparison for a pending review |
+| Ctrl+K | Keep the selected dispatch worker open, including after acceptance |
 | Ctrl+B | Add the selected turn to pending reviews. For running or blocked agents, queue it when that turn finishes |
 | Ctrl+P | Toggle pending reviews only, keeping the search text |
 | Tab / Shift+Tab | Mark or unmark individual rows for batch acceptance |
@@ -246,7 +287,7 @@ After a rebuild, start a fresh agent conversation. Codex, Grok and OpenCode use 
 | A shortcut does nothing | Release Ctrl after Ctrl+Q. Use the panel shortcuts directly once the picker opens. |
 | A session is missing from `prefix+a` | Try `prefix+j` for older idle agents or `prefix+f` for all sessions. Check that Rex is running. |
 | The picker says 监听器离线 or 无法读取 AI 任务 | Run `sketchybar --query rex.agents` and inspect `~/Library/Caches/sketchybar-rex/listener.log`. See [activity setup](../README.md#rex-agent-activity). |
-| A worker is blocked | Find its session with `prefix+f`. Check login, trust, permission requests or a pending question. |
+| A worker is blocked | Open the worker tab in `prefix+a`. Check login, trust, permission requests or a pending question. |
 | `ai wait` timed out | Run `ai status` with the same full ID, then wait again. Relaunching could run the task twice. |
 | `ai status` is empty | Pass the exact receipt ID. The default list is scoped to the parent block or, outside Rex, the launch directory. Interactive launches have no dispatch ID. |
 | Changes are missing in a new worktree | The new branch starts from a commit. Use a shared session to review edits that are still uncommitted. |
