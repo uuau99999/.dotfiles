@@ -189,7 +189,7 @@ TASK
 
 Agent navigation requires Rex Remote Control and the macOS SketchyBar listener. Priority runs from permission requests to other blocked tasks, errors, unopened completions, running tasks and idle panes. Reverse cycling wraps around and keeps its order until membership or external focus changes. Use `prefix+l` to return after switching sessions.
 
-Both `prefix+a` and `prefix+j` start a fresh floating terminal and read the current task list on every invocation. Enter or Esc ends the picker process. The full task picker (`prefix+j`) preview shows the available public update, time in the current state, and Git branch and change count when the terminal reports a local repository. Enter focuses the selected pane. Esc leaves the queue unchanged.
+Both `prefix+a` and `prefix+j` start a fresh floating terminal and read the current task list on every invocation. Enter or Esc ends the picker process. As the highlight moves in either picker, the right pane shows agent status, duration, the available public update and, for a local repository, the branch and change count. Highlighting a pending review in `prefix+a` shows its saved Git comparison and verification results even offline. Previewing leaves unread and acceptance state unchanged. Ctrl+/ toggles the preview. Enter focuses the selected pane. Esc leaves the queue unchanged.
 
 Only transitions from active to done or idle during this listener session count as unopened. Successful jumps or clicks through the Rex dashboard clear the flag. Manual tab switches do not. Starting another turn, changing owners, closing the pane or restarting the listener clears it too. The queue can exceed the three recent dashboard rows.
 
@@ -215,12 +215,17 @@ In `prefix+a`, filter by project, task or public message. Ordinary idle and comp
 | Ctrl+G / Ctrl+N | Open Gitu / Neovim in the task directory and return to the overview on exit |
 | Ctrl+T | Choose project checks or a custom command, then confirm with `y` to run in a Verify tab |
 | Ctrl+V | View the latest verification results and the saved Git comparison for a pending review |
+| Ctrl+D | Remove the selected task's linked worktree and close its associated Rex session. Keep the branch and pending reviews |
 | Ctrl+K | Keep the selected dispatch worker open, including after acceptance |
 | Ctrl+B | Add the selected turn to pending reviews. For running or blocked agents, queue it when that turn finishes |
 | Ctrl+P | Toggle pending reviews only, keeping the search text |
 | Tab / Shift+Tab | Mark or unmark individual rows for batch acceptance |
 | Ctrl+X | Inspect the marked reviews or the current review, then confirm once with `y`. Enter cancels. Mixed selections and running checks block batch acceptance. A change during confirmation requires a refresh |
 | Ctrl+R / Esc | Refresh with the current search / close |
+
+To free a checkout, select one agent or saved review and press **Ctrl+D**. This uses the same [worktree removal flow](#manage-worktrees) as `prefix+w`. Save editor buffers first.
+
+Removal leaves pending reviews available for inspection. Use Ctrl+X separately to accept them.
 
 Ctrl+B applies once to the selected turn. Press Ctrl+R to refresh after completion. Until the review is saved, the listener keeps the mark and Git comparison in memory. A listener restart loses unsaved marks. You can still add a rediscovered idle pane without a Git comparison or known duration.
 
@@ -249,7 +254,7 @@ Linked worktrees share the primary checkout's presets. Each preset runs at the s
 
 ## Manage worktrees
 
-Press `Ctrl+q`, then `w`, or run **Git: Manage Worktrees** in the Rex palette. Each invocation opens a fresh fzf panel for the current repository. The current checkout (●) and other worktrees appear first, followed by local and remote-tracking branches. Fetch separately to update remote refs. Search or select a branch immediately while Git and agent details load in the background. The same panel fills in changes, ahead/behind counts and Rex agents matched by their foreground directory, keeping the query and selection. Ctrl+R reads a fresh branch list. Git actions remain available if the SketchyBar listener is offline.
+Press `Ctrl+q`, then `w`, or run **Git: Manage Worktrees** in the Rex palette. Each invocation opens a fresh fzf panel for the current repository. The current checkout (●) and other worktrees appear first, followed by local and remote-tracking branches. Move the highlight to preview Git status on the right, grouped by conflicts, staged, unstaged and untracked paths. Branches without a checkout show their latest commit. Ctrl+/ toggles the preview. Fetch separately to update remote refs. Search or select a branch immediately while Git and agent details load in the background. The same panel fills in changes, ahead/behind counts and Rex agents matched by their foreground directory, keeping the query and selection. Ctrl+R reads a fresh branch list. Git actions remain available if the SketchyBar listener is offline.
 
 | Key | Action |
 | --- | --- |
@@ -257,12 +262,16 @@ Press `Ctrl+q`, then `w`, or run **Git: Manage Worktrees** in the Rex palette. E
 | Ctrl+N | Name a new local branch based on the selected commit and open its worktree |
 | Ctrl+G | Run Gitu in the selected checkout and return to the panel on exit |
 | Ctrl+I / Tab | Review the target and command, then type `yes` to run it in a separate Init tab. The current checkout uses the invoking session |
-| Ctrl+D | Type the full local branch name to remove its worktree and keep the branch |
+| Ctrl+D | Remove the highlighted worktree and close its matching Rex session. Keep the branch and local commits |
 | Ctrl+R / Esc | Refresh with the current query / close |
 
 Initialization is opt-in. Enter a command when prompted or save an argument list under the absolute primary checkout path in `~/.config/rex/worktree-init.json`. For example, `{"/Users/me/app":["pnpm","install","--frozen-lockfile","--ignore-scripts"]}`. Rex starts the command directly without shell expansion and keeps the tab open for logs. Use an absolute executable path if it is missing from Rex's PATH. Avoid secrets in arguments.
 
-Cleanup protects the primary and current checkout, detached HEADs, locked worktrees, uncommitted changes, untracked and ignored files (including local `.env` files), and commits missing from the tracked remote branch or all known remote refs when no remote upstream is configured. Close the linked Rex session and leave the directory in other Rex terminals first. Unknown terminal state blocks removal. These checks cover Rex, so check other apps separately.
+**Ctrl+D in either picker** removes a clean, idle worktree immediately. Rex closes the associated session automatically, ending all its terminals and processes, including retained workers. Save editor buffers first. If there are staged, unstaged, untracked or ignored files (including `.env`), active agent tasks or unavailable agent status, a single prompt lists the risks. Type `y` to proceed or press Enter to cancel. Local commits remain on the branch even without a remote.
+
+When an agent runs from the primary repository root but its terminal still reports the linked worktree, Ctrl+D checks the cached session ID, label and terminal path. The same confirmation warns that closing the session will also stop the process running at the primary root. The primary checkout stays intact.
+
+Removal protects the primary and current checkouts, `main`, `master`, detached HEADs, locked worktrees and the invoking session. A missing working directory in an unrelated session, such as a login pane, does not block removal. Multiple matching sessions, unrelated panes or unknown directories in the target session, and an unverifiable checkout still block removal. Git removal runs first so a Git failure leaves the session open. If the session has already closed, only the worktree is removed.
 
 For example, picking `feature/login` from the main checkout of `app` opens a shell in `app/.worktrees/feature~login` and switches to `app-feature/login`. New worktrees are direct children of the primary checkout’s `.worktrees` directory. Each slash becomes `~` in the directory name only. Git forbids `~` in branch names. A remote-only branch creates a local tracking branch. A conflicting upstream stops the operation.
 
@@ -293,4 +302,4 @@ After a rebuild, start a fresh agent conversation. Codex, Grok and OpenCode use 
 | `ai wait` timed out | Run `ai status` with the same full ID, then wait again. Relaunching could run the task twice. |
 | `ai status` is empty | Pass the exact receipt ID. The default list is scoped to the parent block or, outside Rex, the launch directory. Interactive launches have no dispatch ID. |
 | Changes are missing in a new worktree | The new branch starts from a commit. Use a shared session to review edits that are still uncommitted. |
-| Worktree cleanup is blocked | Inspect changes, ignored files, remote reachability and open terminals before trying again. See [cleanup protections](#manage-worktrees). |
+| Worktree cleanup is blocked | Check for protected branches, locks, changed checkout identity or ambiguous terminal ownership. See [cleanup protections](#manage-worktrees). |

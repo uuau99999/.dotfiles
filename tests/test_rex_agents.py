@@ -197,6 +197,7 @@ class Tasks(unittest.TestCase):
         run.return_value = subprocess.CompletedProcess([], 130)
         rex.task_command("pick", "")
         sock.assert_not_called()
+        self.assertIn("--preview-window=right:42%:wrap", run.call_args.args[0])
         self.assertNotIn("private", run.call_args.kwargs["input"])
         self.assertNotIn("\n", run.call_args.kwargs["input"])
 
@@ -296,6 +297,7 @@ class Tasks(unittest.TestCase):
         run.side_effect = [subprocess.CompletedProcess([], 1, "prog\nctrl-r\n"),
                            subprocess.CompletedProcess([], 0, "prog\n\nb\n")]
         self.assertEqual(rex.overview(), "b")
+        self.assertIn("--preview-window=right:42%:wrap", run.call_args.args[0])
         self.assertIn("prog", run.call_args.args[0])
         self.assertIn("progress", run.call_args.kwargs["input"])
 
@@ -355,6 +357,34 @@ class Reviews(unittest.TestCase):
                        label="demo", client=client, cwd=str(self.cwd), prompt="private task")
         rex.dispatch.register(receipt, os.getpid())
         return receipt["task_id"]
+
+    def test_preview_matches_review_turn_and_works_offline(self):
+        self.repository()
+        key, record = self.finish()
+        with patch.object(rex, "task_rows", return_value=list(self.ui.task_rows())) as rows, \
+                patch("sys.stdout", new_callable=io.StringIO) as output, patch.object(rex, "rex") as cli:
+            rex.preview(key)
+            self.assertIn("private answer", output.getvalue())
+            rows.return_value = [["block:1", "运行中", "Codex", "repo", "new", "00:12", "later reply"]]
+            rex.preview(key)
+            self.assertNotIn("later reply", output.getvalue())
+            rows.side_effect = ConnectionRefusedError
+            output.seek(0)
+            output.truncate()
+            rex.preview(key)
+            self.assertIn("待验收", output.getvalue())
+            self.assertIn(str(self.cwd), output.getvalue())
+            cli.assert_not_called()
+        self.assertEqual(rex.reviews.pending()[key[7:]], record)
+
+    def test_preview_live_status_and_directory(self):
+        self.repository()
+        self.state("working")
+        with patch.object(rex, "task_rows", return_value=list(self.ui.task_rows())), \
+                patch.object(rex, "rex", self.cli), patch("sys.stdout", new_callable=io.StringIO) as output:
+            rex.preview("block:1")
+        self.assertIn("运行中", output.getvalue())
+        self.assertIn("main  ·  0 项变更", output.getvalue())
 
     def test_dispatch_first_result_survives_later_turn_and_acceptance(self):
         self.repository()
@@ -590,6 +620,20 @@ class Reviews(unittest.TestCase):
             key = turn.completed.result(timeout=5)
         self.assertEqual(rex.reviews.pending()[key]["git"], {"warning": "partial"})
         self.assertFalse(self.ui.reviews.turns["block:1"].requested)
+
+    def test_overview_remove_shortcut_keeps_query(self):
+        rows = [["block:1", "完成", "Codex", "demo", "title", "00:01", ""]]
+        with patch.object(rex, "task_rows", return_value=rows), \
+                patch.object(rex, "remove_worktree", return_value=True) as remove, \
+                patch.object(subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0, "demo\nctrl-d\nblock:1\n"),
+                    subprocess.CompletedProcess([], 130)]) as run:
+            rex.overview()
+        remove.assert_called_once_with("block:1", None)
+        argv = run.call_args.args[0]
+        self.assertIn("ctrl-d", " ".join(argv))
+        self.assertEqual(argv[argv.index("--query") + 1], "demo")
+        self.assertIn("已移除工作树", " ".join(argv))
 
     def test_overview_keep_for_dispatch_and_pending_review(self):
         bid = self.register()

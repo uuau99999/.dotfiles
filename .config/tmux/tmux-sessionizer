@@ -246,7 +246,7 @@ if [[ "$rex_mode" -eq 1 ]]; then
 
   run_rex_picker_once() {
     if [[ "$task_mode" == overview || "$task_mode" == pick ]]; then
-      python3 "$HOME/.config/sketchybar/plugins/rex_agents.py" tasks "$task_mode" ||
+      REX_LAUNCH_SOURCE="$source_id" python3 "$HOME/.config/sketchybar/plugins/rex_agents.py" tasks "$task_mode" ||
         pause_and_fail "AI task picker unavailable. Check the SketchyBar listener."
       return 0
     fi

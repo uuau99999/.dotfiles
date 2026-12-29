@@ -12,10 +12,13 @@ from unittest.mock import Mock, patch
 
 class Launcher(unittest.TestCase):
     def worktree_api(self):
-        return {key: Mock() for key in ("sessions", "session_file", "dispatch_checkout", "dispatch_target", "rex")}
+        api = {key: Mock() for key in ("sessions", "session_file", "dispatch_checkout", "dispatch_target", "rex")}
+        api["placement_lock"] = self.placement_lock
+        return api
 
     def setUp(self):
         helper = Path(__file__).resolve().parents[1] / ".config/rex/ai"
+        self.placement_lock = runpy.run_path(str(helper.with_name("rex-worktree")))["placement_lock"]
         self.main = runpy.run_path(str(helper))["main"]
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

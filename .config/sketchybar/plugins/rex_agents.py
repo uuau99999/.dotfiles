@@ -1087,20 +1087,47 @@ def printable(value):
     return "".join(c if c.isprintable() else " " for c in value)
 
 
+def preview_options():
+    return ["--with-shell=/bin/sh -c", "--preview-window=right:42%:wrap",
+            "--bind=ctrl-/:toggle-preview", "--preview",
+            "exec " + shlex.join([sys.executable, "-B", __file__, "tasks", "preview"]) + " {1}"]
+
+
 def preview(bid):
-    from urllib.parse import unquote, urlsplit
-    row = next((r for r in task_rows() if r[0] == bid), None)
+    try:
+        rows = task_rows()
+    except (OSError, ValueError):
+        rows = []
+    if bid.startswith("review:"):
+        key = bid[7:]
+        record = reviews.pending().get(key)
+        if not record:
+            print("验收记录已移除，请按 Ctrl-R 刷新")
+            return
+        # Join by exact completion so a reused pane cannot supply a later reply.
+        metadata = dict(record, git=None, checks=None)
+        row = next(r for r in reviews.combine(rows, {key: metadata}) if r[0] == bid)
+        _, status, app, session, title, duration, snippet = map(printable, row)
+        print(f"{app}  ·  {session}\n{title}\n{status}  ·  {duration}\n\n{snippet}")
+        if not record.get("git") and snippet != printable(record["cwd"]):
+            print("\n" + printable(record["cwd"]))
+        if record.get("checks"):
+            for line in reviews.checks.details(record["checks"]).splitlines():
+                print(printable(line))
+        if record.get("git"):
+            print("\n" + reviews.changes.details(record["git"]))
+        return
+    row = next((r for r in rows if r[0] == bid), None)
     if not row:
-        print("任务已结束")
+        print("任务已结束或监听器离线")
         return
     _, status, app, session, title, duration, reply = map(printable, row[:7])
-    print(f"{app}  ·  {session}\n{title}\n{status}  ·  {duration}\n\n{reply}", flush=True)
+    print(f"{app}  ·  {session}\n{title}\n{status}  ·  {duration}\n\n{reply or '暂无公开消息'}", flush=True)
+    path = reviews.working_directory(rex, bid)
+    if not path:
+        return
+    print("\n" + printable(path), flush=True)
     try:
-        path = json.loads(rex("block", "call", "pwd", "-s", bid, "-b", bid)).get("pwd") or ""
-        if path.startswith("file://"):
-            path = unquote(urlsplit(path).path)
-        if not os.path.isabs(path):
-            return
         lines = subprocess.check_output(
             ["git", "--no-optional-locks", "-C", path, "status", "--porcelain=v1", "--branch",
              "--untracked-files=normal"], stderr=subprocess.DEVNULL, timeout=1).decode(errors="replace").splitlines()
@@ -1160,6 +1187,22 @@ def handle_review(ui, control, address, args):
     control.sendto(json.dumps(result).encode(), address)
 
 
+def remove_worktree(key, record):
+    import runpy
+    bid = record["block"] if record else key
+    cwd = record["cwd"] if record else reviews.working_directory(rex, bid)
+    if not cwd or not os.path.isabs(cwd) or not Path(cwd).is_dir():
+        raise ValueError("无法定位原工作目录，未执行操作")
+    if record and reviews.checks.running(record.get("checks", {})):
+        raise ValueError("请等待验证完成")
+    helper = runpy.run_path(str(Path.home() / ".local/bin/rex-worktree"))
+    try:
+        return helper["remove_from_overview"](cwd, bid, (record or {}).get("git") or {}, task_rows,
+                                              live_pane=record is None)
+    except (KeyError, TypeError) as exc:
+        raise ValueError("无法确认工作树或 Rex 状态，请刷新") from exc
+
+
 def overview():
     import shutil
     query = ""
@@ -1185,13 +1228,14 @@ def overview():
             items.sort(key=lambda item: item.partition("\t")[0] != selected)
         mode = "仅待验收" if pending_only else "Agent 概览"
         header = (f"{mode}  {len(items)}/{len(rows)}  ·  待验收 {len(records)}{warning}{notice}"
-                  "\nEnter 跳转    Ctrl-G Gitu    Ctrl-N Neovim    Ctrl-T 验证    Ctrl-B 加入验收    Ctrl-K 保留"
-                  "\nCtrl-P 切换待验收    Tab 多选    Ctrl-X 验收    Ctrl-V 详情    Ctrl-R 刷新")
+                  "\nEnter 跳转  Ctrl-G Gitu  Ctrl-N Neovim  Ctrl-R 刷新"
+                  "\nCtrl-P 待验收  Ctrl-B 加入验收  Tab 多选  Ctrl-X 验收"
+                  "\nCtrl-D 移除工作树  Ctrl-K 保留  Ctrl-T 验证  Ctrl-V 详情")
         result = subprocess.run([
             "fzf", "--read0", "--ansi", "--layout=reverse", "--no-sort", "--highlight-line",
             "--delimiter=\t", "--with-nth=2..", "--accept-nth=1", "--gap=1",
-            "--header", header, "--prompt=搜索任务或消息 › ", "--query", query,
-            "--print-query", "--expect=ctrl-r,ctrl-p,ctrl-g,ctrl-n,ctrl-t,ctrl-v,ctrl-x,ctrl-b,ctrl-k", "--multi",
+            *preview_options(), "--header", header, "--prompt=搜索任务或消息 › ", "--query", query,
+            "--print-query", "--expect=ctrl-r,ctrl-p,ctrl-g,ctrl-n,ctrl-t,ctrl-v,ctrl-x,ctrl-b,ctrl-k,ctrl-d", "--multi",
         ], input="\0".join(items), text=True, stdout=subprocess.PIPE)
         if result.returncode == 130:
             return None
@@ -1219,6 +1263,10 @@ def overview():
                 continue
             if len(keys) != 1:
                 raise ValueError("多选仅支持 Ctrl-X 验收")
+            if shortcut == "ctrl-d":
+                if remove_worktree(key, record):
+                    notice = "  ·  已移除工作树，分支已保留"
+                continue
             if shortcut == "ctrl-k":
                 block = record["block"] if record else key
                 if not dispatch.path_for(block).is_file():
@@ -1265,8 +1313,7 @@ def task_command(mode, arg):
         lines = ["\t".join(map(printable, row[:6])) for row in rows]
         result = subprocess.run([
             "fzf", "--layout=reverse", "--delimiter=\t", "--with-nth=2..", "--prompt=AI 任务 > ",
-            "--header=状态    Agent    项目    任务    状态时长", "--preview-window=right:42%:wrap",
-            "--preview", shlex.join([sys.executable, __file__, "tasks", "preview"]) + " {1}",
+            "--header=状态    Agent    项目    任务    状态时长", *preview_options(),
         ], input="\n".join(lines), text=True, stdout=subprocess.PIPE)
         if result.returncode in (1, 130):
             return

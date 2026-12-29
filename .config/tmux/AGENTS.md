@@ -15,6 +15,7 @@
   Remote Control must be on.
   Repository discovery walks the `~/.tmux-repo` roots at depth 0-2 with bash globs, pruning nested repos, without forking `test` per directory.
   `--rex-launch` passes the original block ID to `ai` after setting up PATH. Ordinary tab and split launches leave switch history alone. For isolated worktrees, pass the source session through `REX_LAUNCH_SOURCE` and let `--rex-select` switch to the first newly prepared session by ID using the shared history path.
+  `--rex-overview` passes the source session via `REX_LAUNCH_SOURCE` to protect it during Ctrl-D removal.
   `--rex-worktrees` passes the initiating session ID as `REX_LAUNCH_SOURCE` for initialization in the current checkout. Share client selection and switch history with the session and project pickers. Empty output skips switching and history updates on cancellation or selection of the current checkout.
   `--session-id` from Lua skips the `rex whoami` lookup.
 

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Manage Git checkouts and their Rex sessions from a fresh fzf panel."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
+import fcntl
 import hashlib
 import json
 import os
 import shlex
 import socket
 from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import unquote, urlsplit
 import subprocess
 import sys
 import tempfile
@@ -195,6 +198,18 @@ def worktree_root(directory):
         return directory.resolve()
 
 
+@contextmanager
+def placement_lock(preview):
+    if preview:
+        yield
+        return
+    directory = Path.home() / ".local/state/rex/dispatch"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (directory / ".placement.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def dispatch_target(cwd, result):
     """Prefer the caller, then a verified cached session, then a unique live checkout."""
     root = worktree_root(cwd)
@@ -343,14 +358,18 @@ def block_dir(bid):
     return Path(cwd).resolve()
 
 
+def listener_rows():
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(0.6)
+        client.connect(str(Path.home() / "Library/Caches/sketchybar-rex/tasks.sock"))
+        with client.makefile("r", encoding="utf-8") as stream:
+            return json.load(stream)
+
+
 def agent_status(paths, pool):
     result = {target: [] for target in paths.values()}
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(0.6)
-            client.connect(str(Path.home() / "Library/Caches/sketchybar-rex/tasks.sock"))
-            with client.makefile("r", encoding="utf-8") as stream:
-                tasks = json.load(stream)
+        tasks = listener_rows()
         pending = [(pool.submit(block_dir, bid), status, app) for bid, status, app, *_ in tasks]
     except (ValueError, OSError, TypeError):
         return result, "Agent 状态不可用"
@@ -430,13 +449,56 @@ def status_rows(snapshot):
     return ["\t" + header, *rows]
 
 
+def preview_branch(snapshot, index):
+    _, root, paths, keys = json.loads(Path(snapshot).read_text())
+    if not index.isdecimal() or int(index) >= len(keys):
+        return
+    ref = keys[int(index)]
+    target = paths.get(ref)
+    print(printable(display_name(ref)), flush=True)
+    try:
+        if not target:
+            print("尚未检出  ·  最近提交")
+            print(printable(git(root, "--no-optional-locks", "log", "-1", "--format=%h  %cs  %s",
+                                ref, "--", timeout=2)))
+            return
+        print(printable(target), flush=True)
+        verify_checkout(root, Path(target), ref)
+        status = git(target, "--no-optional-locks", "status", "--porcelain=v1", "-z",
+                     "--branch", "--no-renames", "--untracked-files=normal",
+                     "--ignore-submodules=none", timeout=3)
+        branch, *lines = status.rstrip("\0").split("\0")
+        if branch != "## " + display_name(ref):
+            print(printable(branch.removeprefix("## ")))
+        if not lines:
+            print("\n工作区干净")
+        groups = {"冲突": [], "已暂存": [], "未暂存": [], "未跟踪": []}
+        for line in lines:
+            xy, path = line[:2], line[2:]
+            if xy == "??":
+                groups["未跟踪"].append("?" + path)
+            elif "U" in xy or xy in ("AA", "DD"):
+                groups["冲突"].append(line)
+            else:
+                for label, flag in zip(("已暂存", "未暂存"), xy):
+                    if flag != " ":
+                        groups[label].append(flag + path)
+        for title, entries in groups.items():
+            if entries:
+                print(f"\n{title}  {len(entries)}")
+                for entry in entries:
+                    print(printable(entry))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        print("无法读取 Git 状态，请按 Ctrl-R 刷新")
+
+
 def pick_branch(cwd, root, paths, refs, query):
     current = Path(git(cwd, "rev-parse", "--show-toplevel"))
     keys = sorted(refs, key=lambda k: (k not in paths, paths.get(k) != current,
                                        k.startswith("refs/remotes/")))
     rows = choice_rows(current, root, paths, keys)
     header = ("Enter 打开或创建    Ctrl-N 从所选分支新建    Ctrl-R 刷新\n"
-              "Ctrl-G Git    Ctrl-I 初始化    Ctrl-D 清理    Esc 关闭")
+              "Ctrl-G Git    Ctrl-I 初始化    Ctrl-D 移除工作树    Esc 关闭")
     # fzf owns the worker lifetime. Its first list stays interactive during reload-sync.
     # Pass all paths as data, never interpolate user-controlled values into the shell.
     reload_status = 'load:reload-sync(exec "$WT_PYTHON" "$WT_HELPER" --status "$WT_INPUT")+unbind(load)'
@@ -448,6 +510,8 @@ def pick_branch(cwd, root, paths, refs, query):
         result = subprocess.run([
             "fzf", "--layout=reverse", "--no-sort", "--no-multi", "--track",
             "--with-shell=/bin/sh -c", "--bind", reload_status, "--header-lines=1",
+            "--preview", 'exec "$WT_PYTHON" "$WT_HELPER" --preview "$WT_INPUT" {1}',
+            "--preview-window=right:42%:wrap", "--bind=ctrl-/:toggle-preview",
             "--delimiter=\t", "--with-nth=2..", "--print-query",
             "--expect=ctrl-n,ctrl-g,ctrl-d,ctrl-r,tab", "--header", header,
             "--prompt", printable(root.name) + " › ", "--query", query,
@@ -456,34 +520,198 @@ def pick_branch(cwd, root, paths, refs, query):
     return keys, result
 
 
-def remove_checkout(cwd, ref, target):
-    root, paths, refs = branches(cwd)
-    if not ref.startswith("refs/heads/"):
-        raise ValueError("仅支持清理关联本地分支的工作树")
-    if target == root or Path(cwd).resolve().is_relative_to(target):
-        raise ValueError("不能清理主目录或当前工作树")
-    if paths.get(ref) != target or target.resolve() != target or ref not in refs:
-        raise ValueError("工作树已变化，请刷新")
-    if cached_id(target) in sessions():
-        raise ValueError("请先关闭关联的 Rex 会话")
+def checkout_blocks(target):
     bids = rex("block", "ls", "-A", "-q", "--short=false").splitlines()
     if not bids:
         raise ValueError("无法确认 Rex 终端状态")
+    matches, unknown = set(), set()
     with ThreadPoolExecutor(max_workers=6) as pool:
-        for directory in pool.map(block_dir, bids):
+        pending = {bid: pool.submit(block_dir, bid) for bid in bids}
+        for bid, job in pending.items():
+            try:
+                directory = job.result()
+            except (ValueError, OSError, subprocess.TimeoutExpired):
+                # Login panes can lack a cwd. Check their membership before removal.
+                unknown.add(bid)
+                continue
             if directory and directory.is_relative_to(target):
-                raise ValueError("仍有 Rex 终端或 Agent 在使用此目录")
-    # Recheck Git after the live terminal scan. Git enforces locks and submodule safety.
+                matches.add(bid)
+    if len(unknown) == len(pending):
+        raise ValueError("无法读取任何 Rex 终端目录，请刷新")
+    return matches, unknown
+
+
+def session_blocks(sid):
+    data = json.loads(rex("block", "ls", "-s", sid, "--json"))
+    return {block["block_id"] for block in data["blocks"]}
+
+
+class RemovalSession(NamedTuple):
+    sid: str
+    label: str
+    blocks: set
+    primary_panes: set
+
+
+def terminal_checkout(bid):
+    path = json.loads(rex("block", "call", "pwd", "-s", bid, "-b", bid, timeout=3)).get("pwd")
+    if not isinstance(path, str):
+        return None
+    if path.startswith("file://"):
+        path = unquote(urlsplit(path).path)
+    if not os.path.isabs(path) or not Path(path).is_dir():
+        return None
+    return Path(git(path, "rev-parse", "--show-toplevel", timeout=3))
+
+
+def removal_session(root, target, label, selected):
+    source = os.getenv("REX_LAUNCH_SOURCE")
+    live = sessions()
+    if not source or source not in live:
+        raise ValueError("无法确认当前 Rex 会话")
+    cached = cached_id(target)
+    blocks, unknown = checkout_blocks(target)
+    if selected in unknown:
+        raise ValueError("无法确认目标终端目录，请刷新")
+    if not blocks and cached not in live:
+        # A label can flag an ambiguous candidate, but never authorizes a session kill.
+        if unknown and any(session_blocks(sid) & unknown for sid, title in live.items() if title == label):
+            raise ValueError("无法确认目标工作树的 Rex 终端目录，请刷新")
+        return None
+    if cached in live:
+        sid = cached
+        if live[sid] != label:
+            raise ValueError("工作树会话已更名，无法确认归属")
+    else:
+        bid = next(iter(blocks))
+        sid = json.loads(rex("block", "inspect", bid, "-s", bid, "--json"))["session_id"]
+        if sid not in live or (selected not in blocks and live[sid] != label):
+            raise ValueError("无法确认工作树关联的 Rex 会话")
+    if sid == source:
+        raise ValueError("请从其他 Rex 会话移除此工作树")
+    members = session_blocks(sid)
+    if members & unknown:
+        raise ValueError("无法确认目标会话中的 Rex 终端目录，请刷新")
+    if blocks - members:
+        raise ValueError("其他 Rex 会话也在使用此工作树，请先退出该目录")
+    # An agent can run at the primary root while its terminal stays in the checkout.
+    primary_panes = members - blocks
+    for bid in primary_panes:
+        if sid != cached or block_dir(bid) != root or terminal_checkout(bid) != target:
+            raise ValueError(f"会话 {printable(label)} 中有其他目录的终端，已取消移除")
+    return RemovalSession(sid, live[sid], members, primary_panes)
+
+
+def active_tasks(session, task_rows):
+    if not session:
+        return set()
+    try:
+        # Compare turn identities, ignoring progress and elapsed time.
+        return {(row[0], row[8] if len(row) > 8 else None) for row in task_rows()
+                if row[0] in session.blocks and row[1] not in ("空闲", "完成", "未查看", "出错")}
+    except (OSError, ValueError):
+        return None
+
+
+def removal_status(root, target, ref):
     verify_checkout(root, target, ref)
-    if git(target, "status", "--porcelain", "--ignored", "--untracked-files=normal",
-           "--ignore-submodules=none"):
-        raise ValueError("存在未提交、未跟踪或已忽略的文件，请先处理")
-    upstream = refs[ref]
-    remote = [upstream] if upstream.startswith("refs/remotes/") else ["--remotes"]
-    if git(target, "rev-list", "-1", "HEAD", "--not", *remote):
-        raise ValueError("存在未推送提交或缺少远程跟踪记录")
-    git(root, "worktree", "remove", str(target))
-    session_file(target).unlink(missing_ok=True)
+    status = git(target, "status", "--porcelain", "--ignored", "--untracked-files=normal",
+                 "--ignore-submodules=none", "--no-renames", "-z")
+    # A file can change again without changing its porcelain status.
+    changes = {}
+    for entry in status.split("\0"):
+        if not entry:
+            continue
+        try:
+            info = (target / entry[3:]).lstat()
+            changes[entry] = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        except FileNotFoundError:
+            changes[entry] = None
+    return changes
+
+
+def remove_from_overview(directory, selected, summary, task_rows, *, live_pane=False):
+    target = Path(git(directory, "rev-parse", "--show-toplevel"))
+    if live_pane:
+        root, paths, _ = branches(target)
+        if target == root:
+            candidate = terminal_checkout(selected)
+            if candidate == root or candidate not in paths.values():
+                raise ValueError("不能移除主目录")
+            return remove_checkout(Path.cwd(), None, candidate, selected=selected, task_rows=task_rows,
+                                   require_primary_pane=True)
+    return remove_checkout(Path.cwd(), None, target, selected=selected, summary=summary, task_rows=task_rows)
+
+
+def remove_checkout(cwd, ref, target, *, selected=None, summary=None, task_rows=None,
+                    require_primary_pane=False):
+    task_rows = task_rows or listener_rows
+    summary = summary or {}
+    root, paths, refs = branches(target if ref is None else cwd)
+    if target == root or Path(cwd).resolve().is_relative_to(target):
+        raise ValueError("不能移除主目录或当前工作树")
+    if ref is None:
+        ref = next((key for key, path in paths.items() if path == target), "")
+    elif paths.get(ref) != target:
+        raise ValueError("工作树已变化，请刷新")
+    if not ref.startswith("refs/heads/") or ref not in refs or target.resolve() != target:
+        raise ValueError("仅支持关联本地分支的工作树")
+    name = display_name(ref)
+    if name in ("main", "master"):
+        raise ValueError("不能移除 main 或 master 工作树")
+    if (summary.get("root", str(target)) != str(target)
+            or summary.get("end_branch", summary.get("branch", name)) != name):
+        raise ValueError("工作树与验收记录不符")
+    label = f"{root.name}-{name}"
+    session = removal_session(root, target, label, selected)
+    if require_primary_pane and (not session or selected not in session.primary_panes):
+        raise ValueError("无法核实所选终端与工作树的关联，请刷新")
+    active = active_tasks(session, task_rows)
+    changes = removal_status(root, target, ref)
+    if changes or active or active is None or (session and session.primary_panes):
+        print(f"移除工作树 {printable(target)}（{name}），保留分支和提交")
+        if changes:
+            for entry in list(changes)[:10]:
+                print("  " + printable(entry))
+            if len(changes) > 10:
+                print(f"  …另有 {len(changes) - 10} 项")
+            print("移除后将丢失未提交的变更（含暂存区）、未跟踪和已忽略的文件。")
+        if session:
+            if session.primary_panes:
+                print("终端位于此工作树，但前台进程在主目录运行，关闭会话也会结束这些进程。")
+            print(f"同时关闭 Rex 会话 {printable(session.label)}，结束全部 {len(session.blocks)} 个终端及其进程")
+            if active is None:
+                print("无法读取 Agent 状态，可能中断任务。")
+            elif active:
+                print(f"将中断 {len(active)} 个运行中或待处理的 Agent 任务。")
+        if input("确认移除？[y/N] ").strip().lower() not in ("y", "yes"):
+            return False
+    with placement_lock(False):
+        fresh, paths, refs = branches(root)
+        if (fresh != root or paths.get(ref) != target or ref not in refs
+                or removal_session(root, target, label, selected) != session
+                or active_tasks(session, task_rows) != active):
+            raise ValueError("工作树或会话已变化，请刷新")
+        if removal_status(root, target, ref) != changes:
+            raise ValueError("工作区内容已变化，未移除，请刷新后重试")
+        # The branch retains local commits, including those without a remote.
+        flags = ["--force"] if changes else []
+        git(root, "worktree", "remove", *flags, str(target))
+        try:
+            if session:
+                sid, title, blocks, _ = session
+                live = sessions()
+                if sid in live:
+                    if live[sid] != title or session_blocks(sid) != blocks:
+                        raise ValueError("会话已变化")
+                    current = active_tasks(session, task_rows)
+                    if active is not None and (current is None or not current.issubset(active)):
+                        raise ValueError("Agent 状态已变化")
+                    rex("session", "kill", sid)
+            session_file(target, create=False).unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"工作树已移除，请检查 Rex 会话 {session.sid if session else ''} 及缓存：{exc}") from exc
+    return True
 
 
 def init_command(root, target):
@@ -527,14 +755,7 @@ def panel(cwd):
                 subprocess.run(["gitu"], cwd=target, stdout=sys.stderr, check=True)
                 continue
             if action == "ctrl-d":
-                if ref.startswith("detached/"):
-                    raise ValueError("分离 HEAD 的工作树不支持清理")
-                if target == root or cwd.is_relative_to(target):
-                    raise ValueError("不能清理主目录或当前工作树")
-                print(f"仅移除工作树，保留分支 {name}\n{printable(target)}")
-                if input("输入完整分支名确认，留空取消 > ") == name:
-                    print("正在检查 Rex 终端与 Git 状态…", flush=True)
-                    remove_checkout(cwd, ref, target)
+                if remove_checkout(cwd, ref, target):
                     query = ""
                 continue
             command = planned = None
@@ -572,6 +793,8 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 3 and sys.argv[1] == "--status":
             print("\n".join(status_rows(sys.argv[2])))
+        elif len(sys.argv) == 4 and sys.argv[1] == "--preview":
+            preview_branch(sys.argv[2], sys.argv[3])
         elif sys.argv[1:] == ["--panel"]:
             # Only the selected ID and label go to the shared session switcher.
             with redirect_stdout(sys.stderr):

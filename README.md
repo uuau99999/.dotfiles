@@ -264,6 +264,7 @@ Press **Ctrl+Q**, release both keys, then press a letter. Enable **Remote Contro
 
 - Open a project with `prefix+p`, start a client with `prefix+b` and find it again with `prefix+a`. Use `prefix+j` for older idle agents.
 - Ask your agent to start a subagent. Codex, Claude Code, Cursor, Grok and OpenCode prefer `ai dispatch` for authorized delegation. Workers sharing a worktree open in background tabs of the same session. Isolated development uses a separate worktree and session. Follow the result with [`ai status`, `ai wait` and `ai result`](docs/rex.md#track-a-dispatch).
+- In `prefix+w`, highlight a checkout for Git status or an unchecked branch for its latest commit. In `prefix+a/j`, highlight a task for agent status and public updates. Ctrl+/ toggles the right preview in all three pickers.
 - In `prefix+a`, the first completed dispatch turn enters the review queue automatically. Ctrl+B adds an ordinary turn. Ctrl+K retains a worker. Ctrl+P filters pending items, Ctrl+T runs checks, Ctrl+V shows details and Ctrl+X accepts after confirmation.
 - The listener [reclaims finished workers](docs/rex.md#retain-or-reclaim-workers) after a grace period. Use `ai cleanup --dry-run` to preview or `ai keep TASK_ID` to retain one. Only an empty dispatch-created session is removed. Worktrees and results stay in place.
 
@@ -277,12 +278,12 @@ Press **Ctrl+Q**, release both keys, then press a letter. Enable **Remote Contro
 | `prefix + 1..9` | Go to tab |
 | `prefix + l` | Toggle to the other of the two most recently used sessions |
 | `prefix + b` | Launch or resume an agent, or start several in independent worktrees |
-| `prefix + a` | Search live agents, inspect worktrees and accept pending reviews |
+| `prefix + a` | Search agents and accept reviews. Ctrl+D uses the same worktree and session removal as prefix+w |
 | `prefix + shift+a` | Cycle backwards through all agent panes, including idle panes |
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
 | `prefix + d` | Jump to the newest unopened completion outside the current pane |
 | `prefix + f` | Pick an existing Rex session with fzf and preview |
-| `prefix + w` | Manage branches and worktrees. Enter on the current checkout (●) keeps the current Rex session |
+| `prefix + w` | Manage branches and worktrees. Ctrl+D removes a clean idle worktree and its matching Rex session immediately. Confirm once for local changes, active or unknown agent status, or an agent running from the primary root while its terminal remains in the worktree |
 | `prefix + p` | Open the Git sessionizer floating layer (`tmux-sessionizer --rex`) with Remote Control |
 | `prefix + g` | Toggle the session's gitu floating pane |
 | `prefix + n` | Toggle the session's Neovim floating pane |

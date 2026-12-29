@@ -68,10 +68,13 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
 - `prefix+w` runs `open_branch_worktree` from the invoking terminal's reported cwd (foreground cwd fallback).
   Use a fresh `worktree-manager` layer and `tmux-sessionizer --rex-worktrees`. Reserve stdout for the session ID and label so the shared switcher updates history on success.
   Render the branch list before running status checks. Use a single fzf load event with reload-sync, tracking and fixed row order. The private temporary input contains only paths and refs for this invocation. Never reuse it across opens or Ctrl-R. Revalidate the selected checkout before acting.
+  Pass only the hidden numeric row index to the right preview. Resolve it against the same private snapshot as the status worker. Read Git status without optional locks or show the latest commit for a ref without a checkout.
   Put existing worktrees first. Resolve listener task IDs to live Rex foreground directories and prefer the deepest matching checkout. Keep Git usable without the listener.
   Compare the verified destination with the invoking Git toplevel. On the same checkout, Enter closes the picker without consulting the session cache or emitting a switch target. Confirmed initialization opens only an Init window in `REX_LAUNCH_SOURCE`.
   Enter opens other checkouts, Ctrl-N branches from the selected ref, Ctrl-G runs Gitu, Ctrl-R refreshes with the query intact. Ctrl-I (Tab) previews the target and argv from user input or `~/.config/rex/worktree-init.json`. Require confirmation before running in a separate Init window.
-  Ctrl-D requires the exact branch name. Recheck checkout identity, cached sessions, live Rex terminal directories, ignored and untracked files, Git changes and remote reachability. Fail closed on unknown state. Protect primary, current, detached and locked checkouts. Keep branches and sessions intact.
+  Ctrl-D shares remove_checkout with the overview. Remove clean idle linked checkouts immediately. Combine dirty paths, active tasks and unavailable listener status in a single y/yes prompt. Use a single --force only for confirmed local changes. Preserve branches, local commits and reviews. Protect primary, current, main/master, detached and locked checkouts and the invoking session.
+  Track unresolved block IDs separately from directory matches. Ignore unavailable directories outside the target session. Reject unresolved selected or target panes, an unresolved same-label candidate without a verified match, and a fully unavailable scan. Verify live block directories and cached session identity. Recheck Git status, path metadata, session membership and active turns under the dispatch placement lock. Remove via Git first, then close only the verified session ID with unchanged membership.
+  For a cached session with the expected label, allow a foreground process at the exact primary root only when the terminal pwd resolves to the selected linked checkout. Include these panes in the single confirmation and recheck the mapping before removal. Reject foreign sessions and unrelated directories.
   Deploy `.config/rex/rex-worktree` via `nix/apps/rex.nix`.
   List local and remote-tracking refs without fetching.
   Create only one directory level under the primary checkout's `.worktrees/`.
@@ -85,9 +88,11 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
 ## Agent navigation
 
 - `prefix+a` opens a fresh `agent-overview` layer via `tmux-sessionizer --rex-overview`.
+  Share the right preview command with prefix+j. Pass only the hidden ID to the preview process. Ctrl+/ toggles the preview in the overview, full task picker and worktree picker.
   Use two-line fzf records with full hidden block IDs.
   Hide ordinary idle and completed rows after 30 minutes only in this view. Keep pending reviews until explicit Ctrl-X confirmation. Reading and accepting are independent. Ctrl-P toggles pending-only mode. Tab marks exact turns for Ctrl-X. Reject mixed batches and keep other actions single-select. Preserve the query across refresh and filter changes.
   Only the first completion of an `ai dispatch` task enters the queue automatically, including an analysis with no edits. Ctrl-B adds one ordinary turn or marks a running or blocked turn for review at completion. Use the listener's exact turn token, reject stale selections and preserve unread state.
+  Ctrl-D resolves the live directory or saved review identity before using the shared worktree removal flow above.
   Ctrl-G and Ctrl-N open Gitu and Neovim in the recorded directory. Return to the overview and preserve the query after those tools exit.
   Ctrl-T offers named presets from `~/.config/rex/worktree-checks.json` and custom argv. Confirm before launching a Verify tab in the invoking Rex session. Run presets at the actual worktree root using the primary path for configuration only. Custom commands use the task directory. Close the picker on launch.
   Ctrl-V displays the latest verification results and the saved worktree comparison for a pending review, even offline. Keep the latest public message alongside the compact Git summary.
