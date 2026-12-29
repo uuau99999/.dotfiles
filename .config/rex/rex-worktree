@@ -14,6 +14,8 @@ from urllib.parse import unquote, urlsplit
 import subprocess
 import sys
 import tempfile
+import termios
+import tty
 
 
 def git(cwd, *args, timeout=None):
@@ -601,6 +603,8 @@ def checkout_blocks(target):
                 unknown.add(bid)
                 continue
             if directory and directory.is_relative_to(target):
+                if directory != target and worktree_root(directory) != target:
+                    raise ValueError("工作树内还有其他仓库的终端，已取消移除")
                 matches.add(bid)
     if len(unknown) == len(pending):
         raise ValueError("无法读取任何 Rex 终端目录，请刷新")
@@ -630,7 +634,7 @@ def terminal_checkout(bid):
     return Path(git(path, "rev-parse", "--show-toplevel", timeout=3))
 
 
-def removal_session(root, target, label, selected):
+def removal_session(root, target, label, selected, *, primary_selection=False):
     source = os.getenv("REX_LAUNCH_SOURCE")
     live = sessions()
     if not source or source not in live:
@@ -639,23 +643,25 @@ def removal_session(root, target, label, selected):
     blocks, unknown = checkout_blocks(target)
     if selected in unknown:
         raise ValueError("无法确认目标终端目录，请刷新")
-    if not blocks and cached not in live:
-        # A label can flag an ambiguous candidate, but never authorizes a session kill.
+    # The cache and label can outlive the original session. A live checkout
+    # match takes priority, even after a rename or a session restart.
+    sid = cached if cached in live else None
+    members = session_blocks(sid) if sid else set()
+    candidates = blocks
+    if primary_selection and not blocks and not members:
+        candidates = {selected}
+    if candidates and not members.intersection(candidates):
+        bid = selected if selected in candidates else next(iter(candidates))
+        sid = json.loads(rex("block", "inspect", bid, "-s", bid, "--json"))["session_id"]
+        if sid not in live:
+            raise ValueError("工作树会话已变化，请刷新")
+        members = session_blocks(sid)
+    if not sid:
         if unknown and any(session_blocks(sid) & unknown for sid, title in live.items() if title == label):
             raise ValueError("无法确认目标工作树的 Rex 终端目录，请刷新")
         return None
-    if cached in live:
-        sid = cached
-        if live[sid] != label:
-            raise ValueError("工作树会话已更名，无法确认归属")
-    else:
-        bid = next(iter(blocks))
-        sid = json.loads(rex("block", "inspect", bid, "-s", bid, "--json"))["session_id"]
-        if sid not in live or (selected not in blocks and live[sid] != label):
-            raise ValueError("无法确认工作树关联的 Rex 会话")
     if sid == source:
         raise ValueError("请从其他 Rex 会话移除此工作树")
-    members = session_blocks(sid)
     if members & unknown:
         raise ValueError("无法确认目标会话中的 Rex 终端目录，请刷新")
     if blocks - members:
@@ -663,8 +669,10 @@ def removal_session(root, target, label, selected):
     # An agent can run at the primary root while its terminal stays in the checkout.
     primary_panes = members - blocks
     for bid in primary_panes:
-        if sid != cached or block_dir(bid) != root or terminal_checkout(bid) != target:
-            raise ValueError(f"会话 {printable(label)} 中有其他目录的终端，已取消移除")
+        if block_dir(bid) != root or terminal_checkout(bid) != target:
+            raise ValueError(f"会话 {printable(live[sid])} 中有其他目录的终端，已取消移除")
+    if not members:
+        return None
     return RemovalSession(sid, live[sid], members, primary_panes)
 
 
@@ -696,7 +704,51 @@ def removal_status(root, target, ref):
     return changes
 
 
+def removal_key(prompt):
+    # fzf returns the terminal to canonical mode. Switch only for this key,
+    # and discard queued input so a pasted suffix cannot trigger picker actions.
+    if not sys.stdin.isatty():
+        return ""
+    fd = sys.stdin.fileno()
+    saved = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        print(prompt, end="", flush=True)
+        return os.read(fd, 1).decode("ascii", errors="ignore")
+    finally:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, saved)
+        print(flush=True)
+
+
+def moved_review_target(selected, summary):
+    # A matching branch name alone cannot identify a relocated checkout.
+    name = summary.get("end_branch") or summary.get("branch")
+    commit = summary.get("head") or summary.get("base")
+    if not name or not commit or len(commit) not in (40, 64) or any(c not in "0123456789abcdef" for c in commit):
+        raise ValueError("旧目录已失效，缺少分支或提交记录，请从 prefix+w 选择工作树")
+    try:
+        directory = block_dir(selected)
+        if not directory:
+            raise ValueError
+        target = Path(git(directory, "rev-parse", "--show-toplevel", timeout=3))
+        if git(target, "symbolic-ref", "HEAD") != "refs/heads/" + name:
+            raise ValueError
+        git(target, "merge-base", "--is-ancestor", commit, "HEAD", timeout=3)
+        return target
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("无法核实迁移后的工作树与验收记录，请从 prefix+w 选择工作树") from exc
+
+
 def remove_from_overview(directory, selected, summary, task_rows, *, live_pane=False):
+    saved = summary.get("root")
+    if not live_pane and saved and not Path(saved).exists():
+        target = moved_review_target(selected, summary)
+        return remove_checkout(Path.cwd(), None, target, selected=selected, summary=summary,
+                               task_rows=task_rows, relocated=True)
+    if not Path(directory).is_dir():
+        if not saved or not Path(saved).is_dir():
+            raise ValueError("原工作目录已失效，请从 prefix+w 选择工作树")
+        directory = saved
     target = Path(git(directory, "rev-parse", "--show-toplevel"))
     if live_pane:
         root, paths, _ = branches(target)
@@ -710,7 +762,7 @@ def remove_from_overview(directory, selected, summary, task_rows, *, live_pane=F
 
 
 def remove_checkout(cwd, ref, target, *, selected=None, summary=None, task_rows=None,
-                    require_primary_pane=False):
+                    require_primary_pane=False, relocated=False):
     task_rows = task_rows or listener_rows
     summary = summary or {}
     root, paths, refs = branches(target if ref is None else cwd)
@@ -725,16 +777,20 @@ def remove_checkout(cwd, ref, target, *, selected=None, summary=None, task_rows=
     name = display_name(ref)
     if name in ("main", "master"):
         raise ValueError("不能移除 main 或 master 工作树")
-    if (summary.get("root", str(target)) != str(target)
+    if ((not relocated and Path(summary.get("root", str(target))).resolve() != target)
             or summary.get("end_branch", summary.get("branch", name)) != name):
         raise ValueError("工作树与验收记录不符")
     label = f"{root.name}-{name}"
-    session = removal_session(root, target, label, selected)
+    session = removal_session(root, target, label, selected, primary_selection=require_primary_pane)
     if require_primary_pane and (not session or selected not in session.primary_panes):
         raise ValueError("无法核实所选终端与工作树的关联，请刷新")
+    if relocated and (not session or selected not in session.blocks):
+        raise ValueError("验收终端已离开目标工作树，请刷新")
     active = active_tasks(session, task_rows)
     changes = removal_status(root, target, ref)
-    if changes or active or active is None or (session and session.primary_panes):
+    if relocated or changes or active or active is None or (session and session.primary_panes):
+        if relocated:
+            print(f"验收目录已迁移，原路径 {printable(summary['root'])}")
         print(f"移除工作树 {printable(target)}（{name}），保留分支和提交")
         if changes:
             for entry in list(changes)[:10]:
@@ -750,14 +806,16 @@ def remove_checkout(cwd, ref, target, *, selected=None, summary=None, task_rows=
                 print("无法读取 Agent 状态，可能中断任务。")
             elif active:
                 print(f"将中断 {len(active)} 个运行中或待处理的 Agent 任务。")
-        if input("确认移除？[y/N] ").strip().lower() not in ("y", "yes"):
+        if removal_key("确认移除？[y/N] 按 y 立即移除，其他键取消 ").lower() != "y":
             return False
     with placement_lock(False):
         fresh, paths, refs = branches(root)
         if (fresh != root or paths.get(ref) != target or ref not in refs
-                or removal_session(root, target, label, selected) != session
+                or removal_session(root, target, label, selected, primary_selection=require_primary_pane) != session
                 or active_tasks(session, task_rows) != active):
             raise ValueError("工作树或会话已变化，请刷新")
+        if relocated and (Path(summary["root"]).exists() or moved_review_target(selected, summary) != target):
+            raise ValueError("验收目录已变化，未移除，请刷新")
         if removal_status(root, target, ref) != changes:
             raise ValueError("工作区内容已变化，未移除，请刷新后重试")
         # The branch retains local commits, including those without a remote.

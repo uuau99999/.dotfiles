@@ -651,6 +651,14 @@ class Reviews(unittest.TestCase):
         self.assertEqual(rex.reviews.pending()[key]["git"], {"warning": "partial"})
         self.assertFalse(self.ui.reviews.turns["block:1"].requested)
 
+    def test_missing_review_path_is_checked_by_removal_helper(self):
+        old = str(self.cwd / "moved")
+        record = dict(block="b", cwd=old, git={"root": old, "branch": "feat/example"})
+        remove = Mock(return_value=False)
+        with patch("runpy.run_path", return_value={"remove_from_overview": remove}):
+            self.assertFalse(rex.remove_worktree("review:key", record))
+        remove.assert_called_once_with(old, "b", record["git"], rex.task_rows, live_pane=False)
+
     def test_overview_remove_shortcut_keeps_query(self):
         rows = [["block:1", "完成", "Codex", "demo", "title", "00:01", ""]]
         with patch.object(rex, "task_rows", return_value=rows), \

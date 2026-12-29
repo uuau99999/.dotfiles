@@ -1,4 +1,5 @@
 """Integration tests against temporary Git repositories, without a live Rex app."""
+from contextlib import contextmanager
 import json
 import os
 import runpy
@@ -367,6 +368,91 @@ class WorktreeTests(unittest.TestCase):
         self.assertIn("干净", result.stdout)
         self.assertIn("feature/foo", result.stdout)
 
+    @contextmanager
+    def confirmation(self, return_value=""):
+        key = MagicMock(return_value=return_value)
+        with patch.dict(self.w, removal_key=key):
+            yield key
+
+    def test_removal_key_no_enter_and_terminal_restored(self):
+        import sys
+        import termios
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        original = termios.tcgetattr(slave)
+        for key in (b"y", b"Y", b"n", b"\x1b", b"\r"):
+            with self.subTest(key=key), os.fdopen(os.dup(slave)) as terminal, \
+                    patch.object(sys, "stdin", terminal), patch("builtins.print") as output, \
+                    ThreadPoolExecutor(max_workers=1) as pool:
+                ready = Event()
+                output.side_effect = lambda *args, **kwargs: ready.set()
+                future = pool.submit(self.w["removal_key"], "test")
+                self.assertTrue(ready.wait(2))
+                os.write(master, key)
+                try:
+                    result = future.result(timeout=2)
+                finally:
+                    if not future.done():
+                        os.write(master, b"\n")
+                self.assertEqual(result.lower() == "y", key.lower() == b"y")
+                self.assertEqual(termios.tcgetattr(slave), original)
+
+    def test_removed_review_path_recovers_only_same_branch_and_history(self):
+        ref = "refs/heads/feature/foo"
+        directory, _, cache = self.run_helper(ref).split("\t")
+        target = Path(directory)
+        old = str(self.home / "old path")
+        summary = dict(root=old, branch="feature/foo", head=self.git("rev-parse", "HEAD"))
+        Path(cache).write_text("gone")
+        live = {"source": "parent", "worker": "custom-name"}
+        calls = []
+
+        def rex(*args, **kwargs):
+            if args[:2] == ("block", "inspect"):
+                return json.dumps({"session_id": "worker"})
+            calls.append(args)
+
+        with patch.dict(os.environ, REX_LAUNCH_SOURCE="source"), patch("builtins.print") as output, \
+                patch.dict(self.w, sessions=lambda: live, checkout_blocks=lambda path: ({"a", "b"}, set()),
+                           session_blocks=lambda sid: {"a", "b"}, block_dir=lambda bid: target, rex=rex), \
+                self.confirmation() as confirm:
+            remove = self.w["remove_from_overview"]
+            for invalid in (dict(summary, branch="other"), dict(summary, head="0"*40), dict(root=old)):
+                with self.assertRaises(ValueError):
+                    remove(old, "b", invalid, list)
+            confirm.assert_not_called()
+            self.assertFalse(remove(old, "b", summary, list))
+            self.assertIn(str(target), str(output.call_args_list))
+            self.assertFalse(calls)
+            self.assertTrue(target.exists())
+            confirm.return_value = "y"
+            self.assertTrue(remove(old, "b", summary, list))
+            self.assertEqual(calls, [("session", "kill", "worker")])
+        self.assertFalse(target.exists())
+        self.assertTrue(self.git("rev-parse", ref))
+
+    def test_custom_session_matches_from_worktree_picker_despite_stale_cache(self):
+        ref = "refs/heads/feature/foo"
+        directory, _, cache = self.run_helper(ref).split("\t")
+        target = Path(directory)
+        live = {"source": "parent", "worker": "custom-name", "obsolete": "unrelated"}
+        members = {"worker": {"b"}, "obsolete": {"other"}}
+        cli = MagicMock(return_value=json.dumps({"session_id": "worker"}))
+        with patch.dict(os.environ, REX_LAUNCH_SOURCE="source"), \
+                patch.dict(self.w, sessions=lambda: live, checkout_blocks=lambda path: ({"b"}, set()),
+                           session_blocks=members.get, rex=cli):
+            for value in ("gone", "obsolete", "worker", ""):
+                Path(cache).write_text(value)
+                result = self.w["removal_session"](self.root, target, "demo repo-feature/foo", None)
+                self.assertEqual(result.sid, "worker")
+            members["worker"] = {"b", "foreign"}
+            with patch.dict(self.w, block_dir=lambda bid: self.home), self.assertRaisesRegex(ValueError, "其他目录"):
+                self.w["removal_session"](self.root, target, "demo repo-feature/foo", None)
+
     def test_overview_removal_rechecks_and_preserves_branch(self):
         ref = "refs/heads/feature/foo"
         directory, label, cache = self.run_helper(ref).split("\t")
@@ -379,7 +465,7 @@ class WorktreeTests(unittest.TestCase):
         with patch.dict(os.environ, REX_LAUNCH_SOURCE="source"), patch("builtins.print"), \
                 patch.dict(self.w, sessions=lambda: live, checkout_blocks=lambda path: ({"b"}, set()),
                            session_blocks=lambda sid: {"b"}, rex=MagicMock()) as api, \
-                patch("builtins.input") as confirm:
+                self.confirmation() as confirm:
             with patch.dict(os.environ, REX_LAUNCH_SOURCE="worker"), self.assertRaisesRegex(ValueError, "其他"):
                 remove(*args)
             with patch.dict(api, session_blocks=lambda sid: {"b", "other"}, block_dir=lambda bid: self.home), \
@@ -394,7 +480,8 @@ class WorktreeTests(unittest.TestCase):
             confirm.assert_called_once()
             confirm.reset_mock()
             rows.return_value = [["b", "完成"]]
-            with patch.dict(api, checkout_blocks=MagicMock(side_effect=[({"b"}, set()), ({"c"}, set())])), self.assertRaises(ValueError):
+            with patch.dict(api, checkout_blocks=MagicMock(side_effect=[({"b"}, set()), ({"c"}, set())]),
+                            rex=MagicMock(return_value='{"session_id":"new"}')), self.assertRaisesRegex(ValueError, "变化"):
                 remove(*args)
             api["rex"].assert_not_called()
             self.assertTrue(target.exists())
@@ -419,7 +506,7 @@ class WorktreeTests(unittest.TestCase):
         with patch.dict(os.environ, REX_LAUNCH_SOURCE="source"), patch("builtins.print") as output, \
                 patch.dict(self.w, sessions=lambda: live, checkout_blocks=lambda path: ({"b"}, set()),
                            session_blocks=lambda sid: {"b"}, rex=MagicMock()) as api, \
-                patch("builtins.input", return_value="") as confirm:
+                self.confirmation() as confirm:
             self.assertFalse(remove(*args))
             self.assertIn("将丢失", str(output.call_args_list))
             self.assertTrue((target / ".env").exists())
@@ -463,12 +550,14 @@ class WorktreeTests(unittest.TestCase):
         def rex(*args, **kwargs):
             if args[:3] == ("block", "call", "pwd"):
                 return json.dumps({"pwd": pwd})
+            if args[:3] == ("block", "inspect", "b"):
+                return json.dumps({"session_id": "worker"})
             kills.append(args)
 
         with patch.dict(os.environ, REX_LAUNCH_SOURCE="source"), patch("builtins.print") as output, \
                 patch.dict(self.w, sessions=lambda: live, session_blocks=lambda sid: {"b"},
                            checkout_blocks=lambda path: (set(), set()), block_dir=lambda bid: self.root,
-                           listener_rows=list, rex=rex), patch("builtins.input", return_value="") as confirm:
+                           listener_rows=list, rex=rex), self.confirmation() as confirm:
             remove = self.w["remove_checkout"]
             self.assertFalse(remove(self.root, ref, target))
             self.assertIn("前台进程在主目录", str(output.call_args_list))
@@ -495,6 +584,8 @@ class WorktreeTests(unittest.TestCase):
             confirm.return_value = "y"
             with self.assertRaisesRegex(ValueError, "所选终端"):
                 self.w["remove_from_overview"](self.root, "other", {}, list, live_pane=True)
+            Path(cache).unlink()
+            live["worker"] = "renamed"
             self.assertTrue(self.w["remove_from_overview"](self.root, "b", {}, list, live_pane=True))
             confirm.assert_called_once()
             self.assertEqual(kills, [("session", "kill", "worker")])
@@ -615,7 +706,7 @@ class WorktreeTests(unittest.TestCase):
                         patch.dict(self.w, sessions=lambda: live, checkout_blocks=lambda path: ({"b"}, set()),
                                    session_blocks=lambda sid: {"b"}, rex=MagicMock(), listener_rows=rows,
                                    pick_branch=MagicMock(side_effect=picks)) as api, \
-                        patch("builtins.input", return_value="y") as confirm:
+                        self.confirmation("y") as confirm:
                     self.assertIsNone(self.w["panel"](self.root))
                     if mode == "clean":
                         confirm.assert_not_called()
@@ -746,7 +837,7 @@ class WorktreeTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0 if event else 130, event)
 
         (target / "draft").touch()
-        with patch("subprocess.run", side_effect=run), patch("builtins.input", return_value="") as confirm, \
+        with patch("subprocess.run", side_effect=run), self.confirmation() as confirm, \
                 patch.dict(os.environ, REX_LAUNCH_SOURCE="source"), patch("builtins.print"), \
                 patch.dict(self.w, sessions=lambda: {"source": "parent"}, checkout_blocks=lambda path: (set(), set())):
             self.assertIsNone(self.w["panel"](self.root))

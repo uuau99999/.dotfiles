@@ -1231,7 +1231,7 @@ def remove_worktree(key, record):
     import runpy
     bid = record["block"] if record else key
     cwd = record["cwd"] if record else reviews.working_directory(rex, bid)
-    if not cwd or not os.path.isabs(cwd) or not Path(cwd).is_dir():
+    if not cwd or not os.path.isabs(cwd) or (not record and not Path(cwd).is_dir()):
         raise ValueError("无法定位原工作目录，未执行操作")
     if record and reviews.checks.running(record.get("checks", {})):
         raise ValueError("请等待验证完成")
