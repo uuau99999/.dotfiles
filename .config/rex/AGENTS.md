@@ -83,6 +83,7 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
   Reuse existing checkouts, never force or reset.
   Ignore only generated paths in local Git info/exclude.
   Label sessions `<project basename>-<branch>` and match the cached session ID for that path plus the label, never the label alone.
+  When returning to the primary checkout, prefer the verified project basename session over a branch-specific cache. Use exact Git roots of tiled panes, exclude floating pickers and reject ambiguous custom matches. Serialize lookup and creation with the placement lock.
   Exercise with temporary repositories in `tests/test_rex_worktree.py`.
 
 ## Agent navigation
@@ -96,7 +97,7 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
   Ctrl-G and Ctrl-N open Gitu and Neovim in the recorded directory. Return to the overview and preserve the query after those tools exit.
   Ctrl-T offers named presets from `~/.config/rex/worktree-checks.json` and custom argv. Confirm before launching a Verify tab in the invoking Rex session. Run presets at the actual worktree root using the primary path for configuration only. Custom commands use the task directory. Close the picker on launch.
   Ctrl-V displays the latest verification results and the saved worktree comparison for a pending review, even offline. Keep the latest public message alongside the compact Git summary.
-  Use a hidden review key for pending rows. Match the exact live turn before jumping. Never fall back to the picker directory.
+  Use a hidden review key for pending rows. Enter dismisses the invoking overview and jumps in one step. Only acknowledge the exact live turn. A saved review can revisit the original block with the same app and directory without acknowledging a later turn. For an offline block, use the recorded checkout to visit a verified live terminal without creating a session or acknowledging another turn. Keep missing destinations inline without a second prompt. Never fall back to the picker directory.
   Ctrl-R refreshes without losing the query.
   Keep public hook excerpts in memory through completion, clearing them on new work, removal or owner change.
   Never capture terminal contents.
@@ -109,7 +110,7 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
   Preserve full block IDs and record cross-session jumps in picker-pair.
   Resolve the window and macOS client from one live session inspection.
   Activate Rex only for dashboard clicks.
-  Skip redundant block focus when the selected window already focuses the target.
+  Focus an inactive window by ID before session.select, even if the window remembers the target block. Skip redundant block focus when the selected window already focuses the target.
   Only acknowledge completions after successful focus.
   Keep unopened items independent of the three recent rows.
 

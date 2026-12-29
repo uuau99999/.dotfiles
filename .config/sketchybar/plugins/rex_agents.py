@@ -113,10 +113,12 @@ def focused_block():
         return None
 
 
-def focus_block(bid, *, activate=True):
+def focus_block(bid, *, activate=True, expected_session=None):
     # One live view resolves moved tabs, the selected pane and attached clients.
     view = json.loads(rex("session", "inspect", bid, "--json"))
     sid = view["session_id"]
+    if expected_session and sid != expected_session:
+        raise ValueError("目标终端已移动，请刷新")
     window = next((w for w in view["windows"] for layer in w["layers"]
                    for block in layer.get("blocks", []) if block["block_id"] == bid), None)
     if not window:
@@ -128,11 +130,37 @@ def focus_block(bid, *, activate=True):
     if activate:
         subprocess.run(["/usr/bin/open", "-a", "Rex"], check=True, timeout=3)
     wid = window["window_id"]
+    # session.select can keep the previous active tab even with window_id set.
+    # Each inactive tab also remembers its own focused block.
+    if view.get("active_window_id") != wid:
+        rex("window", "focus", wid, "-s", sid)
     rex("-C", app["client_id"], "do", "session.select",
         "session_id=" + sid, "window_id=" + wid, "--json")
     if window.get("focused_block_id") != bid:
         rex("block", "focus", "-s", sid, bid)
     return sid
+
+
+def close_overview(source, picker):
+    # The picker shell usually exits before this packet arrives. Only close a
+    # remaining single-pane overview, never the underlying window or another picker.
+    if not source or not picker:
+        return
+    try:
+        view = json.loads(rex("session", "inspect", source, "--json"))
+        if view["session_id"] != source:
+            return
+        for window in view["windows"]:
+            for layer in window["layers"]:
+                blocks = layer.get("blocks", [])
+                if (layer.get("kind") == "floating" and len(blocks) == 1
+                        and blocks[0].get("block_id") == picker
+                        and blocks[0].get("label") == "agent-overview"):
+                    rex("block", "close", "-s", source, "-w", window["window_id"], picker)
+                    return
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        # The floating layer can disappear between inspection and close.
+        return
 
 
 def remember_switch(source, target):
@@ -765,17 +793,28 @@ class Island:
     def mouse(self, msg):
         sender, name, delta = msg
         source = None
+        acknowledge = True
         from_rex = sender == "tasks"
         cycling = from_rex and name in ("next", "previous")
         if from_rex:
             if name == "pick":
-                bid, current = delta
+                bid, current = delta[:2]
+                if len(delta) == 4:
+                    source, key = delta[2:]
+                    if key.startswith("review:"):
+                        record = reviews.pending().get(key[7:])
+                        if not record or record["block"] != bid:
+                            return
+                        live = {row[0]: row for row in self.task_rows() if row[0] == bid}
+                        acknowledge = reviews.jump_match(key, record, live, rex)
+                    if bid in self.agents and current != bid:
+                        close_overview(source, current)
             else:
                 current = delta
                 bid = self.target(name, current)
             if not bid or bid not in self.agents:
                 return
-            source = self.session_ids.get(current)
+            source = source or self.session_ids.get(current)
             sender, name = "mouse.clicked", bid
         if sender == "rex.title" and name in self.agents:
             block = json.loads(rex("block", "inspect", name, "-s", name, "--json"))["block"]
@@ -806,7 +845,8 @@ class Island:
             if name in self.agents:
                 target = focus_block(name, activate=not from_rex)
                 self.cycle_focus = name if cycling else None
-                self.unread.pop(name, None)
+                if acknowledge:
+                    self.unread.pop(name, None)
                 remember_switch(source, target)
         elif sender == "forced":
             self.last.clear()
@@ -1203,6 +1243,19 @@ def remove_worktree(key, record):
         raise ValueError("无法确认工作树或 Rex 状态，请刷新") from exc
 
 
+def visit_review_checkout(record):
+    """An offline review may navigate to an existing checkout, never create or acknowledge one."""
+    import runpy
+    helper = runpy.run_path(str(Path.home() / ".local/bin/rex-worktree"))
+    destination = helper["review_destination"](record["cwd"], record.get("git") or {})
+    if not destination:
+        return False
+    sid, _, bid = destination
+    target = focus_block(bid, activate=False, expected_session=sid)
+    remember_switch(os.getenv("REX_LAUNCH_SOURCE"), target)
+    return True
+
+
 def overview():
     import shutil
     query = ""
@@ -1282,12 +1335,18 @@ def overview():
             if record and not shortcut and not warning:
                 # A new turn can start while the picker is open.
                 live = {row[0]: row for row in task_rows()}
+            if record and not shortcut and record["block"] not in live:
+                if visit_review_checkout(record):
+                    return None
             target = reviews.action(key, record, shortcut, rex, live)
             if target is reviews.checks.OPENED:
                 return None
             if target:
-                return target
+                return target, key
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            if not shortcut:
+                notice = "  ·  " + printable(str(exc))
+                continue
             print(printable(str(exc)))
             input("按 Enter 返回概览…")
         except KeyboardInterrupt:
@@ -1296,15 +1355,28 @@ def overview():
             return None
 
 
+def overview_pick(bid, key):
+    # The listener can outlive a picker upgrade. Legacy listeners unpack exactly two fields.
+    payload = [bid, os.getenv("REX_BLOCK", "")]
+    try:
+        capabilities = (ROOT / "lock").read_text().split()
+    except OSError:
+        capabilities = []
+    if "overview-v2" in capabilities:
+        payload.extend([os.getenv("REX_LAUNCH_SOURCE", ""), key])
+    return payload
+
+
 def task_command(mode, arg):
     if mode == "preview":
         preview(arg)
         return
     if mode == "overview":
-        bid = overview()
-        if not bid:
+        selection = overview()
+        if not selection:
             return
-        mode, arg = "pick", [bid, os.getenv("REX_BLOCK", "")]
+        bid, key = selection
+        mode, arg = "pick", overview_pick(bid, key)
     elif mode == "pick":
         rows = task_rows()
         if not rows:
@@ -1328,11 +1400,15 @@ def task_command(mode, arg):
 
 
 def serve(pool, review_pool):
-    lock = (ROOT / "lock").open("w")
+    lock = (ROOT / "lock").open("a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return
+    # Only the lock owner may advertise the running listener's capabilities.
+    lock.truncate(0)
+    lock.write("overview-v2\n")
+    lock.flush()
     Path(SOCK).unlink(missing_ok=True)
     control = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     control.bind(SOCK)

@@ -74,12 +74,14 @@ Applies to `.config/sketchybar/`, `nix/apps/sketchybar.nix` and the Rex listener
 
 ## Completion history and clicks
 
+- The listener advertises overview-v2 in its lock file after acquiring exclusive ownership. Send the legacy two-field pick to older listeners. Extended overview picks include the source session, picker block and selection key. Close only the invoking single-block floating agent-overview layer if still present. Retain the source ID for switch history after picker exit. Recheck review identity before focusing. A visit to the same block, app and directory after a turn change preserves the newer completion’s unread state. If the original agent is offline, the picker can directly visit an existing tiled pane matching the recorded checkout through rex-worktree. Recheck session identity before focus and preserve review and unread state.
+
 - Discard a pane’s previous completion and toast count on new work, blocked state, owner change or removal.
 - Use the same filtered records for completion rows and click targets.
 - Retry empty bar queries during reload without discarding Rex state.
 - Keep the recent rows in fixed columns with titles in icon and right-aligned monospaced durations in label.
 - Keep the latest completion per block ID in memory, newest first, with titles and elapsed times for up to three distinct panes.
-- Bind each click script to the full block ID, keep row order stable while hovering, and select the current session and window with the macOS client before focusing the pane.
+- Bind each click script to the full block ID, keep row order stable while hovering, and explicitly focus an inactive target window before selecting the session with the macOS client. An inactive window can remember a focused pane.
 
 ## Dispatch tracking
 

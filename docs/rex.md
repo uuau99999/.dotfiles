@@ -211,7 +211,7 @@ In `prefix+a`, filter by project, task or public message. Ordinary idle and comp
 
 | Key in the overview | Action |
 | --- | --- |
-| Enter | Jump to the matching live task |
+| Enter | Close this overview and activate the original live tab and pane in one step, including within the same session. An older review can reopen the same pane if the agent app and directory still match. The newer turn stays unread. If the agent has exited, Enter visits an existing terminal in the recorded Git checkout without creating a session or accepting the review. Missing or ambiguous destinations show an inline notice |
 | Ctrl+G / Ctrl+N | Open Gitu / Neovim in the task directory and return to the overview on exit |
 | Ctrl+T | Choose project checks or a custom command, then confirm with `y` to run in a Verify tab |
 | Ctrl+V | View the latest verification results and the saved Git comparison for a pending review |
@@ -275,7 +275,7 @@ Removal protects the primary and current checkouts, `main`, `master`, detached H
 
 For example, picking `feature/login` from the main checkout of `app` opens a shell in `app/.worktrees/feature~login` and switches to `app-feature/login`. New worktrees are direct children of the primary checkout’s `.worktrees` directory. Each slash becomes `~` in the directory name only. Git forbids `~` in branch names. A remote-only branch creates a local tracking branch. A conflicting upstream stops the operation.
 
-Already checked out branches use their existing directory, including the main checkout. Selecting the current checkout from any subdirectory keeps your session regardless of its name or cached ID and leaves `prefix+l` history unchanged. When switching to another checkout, Rex reuses the cached session if it is still open under the expected label.
+Already checked out branches use their existing directory, including the main checkout. Selecting the current checkout from any subdirectory keeps your session regardless of its name or cached ID and leaves `prefix+l` history unchanged. When returning from a linked worktree to the primary checkout, Rex first checks the original project session, even if the branch cache is empty or points to a duplicate. It verifies a tiled terminal’s Git root before switching. A uniquely matching custom session also works. If multiple custom sessions match, use `prefix+f`. Linked checkouts reuse their cached session under the expected label.
 
 New checkout paths are ignored locally via Git's `info/exclude` when needed. The helper leaves tracked ignore files alone. It never forces a checkout or overwrites an occupied destination. Session IDs are cached by checkout path in `~/.cache/rex-worktrees/`.
 

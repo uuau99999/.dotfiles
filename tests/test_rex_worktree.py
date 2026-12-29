@@ -681,9 +681,46 @@ class WorktreeTests(unittest.TestCase):
 
         # The primary checkout contains the linked directory but is a different worktree.
         switch = MagicMock(return_value=("session:main", "demo repo-master"))
-        with patch.dict(self.w, open_session=switch):
+        with patch.dict(self.w, open_session=switch, sessions=lambda: {}):
             self.assertEqual(self.select_branch(linked, "refs/heads/master"), switch.return_value)
             switch.assert_called_once_with(self.root, "demo repo-master", None)
+
+    def test_return_to_primary_reuses_project_session_and_review_pane(self):
+        linked = Path(self.run_helper("refs/heads/feature/foo").split("\t")[0])
+        live = {"linked": "demo repo-feature/foo", "original": self.root.name, "duplicate": "demo repo-main"}
+        self.w["session_file"](self.root).write_text("duplicate")
+        subdir = self.root / "source"
+        subdir.mkdir()
+
+        def cli(*args, **kwargs):
+            if args[:2] == ("session", "inspect"):
+                return json.dumps({"session_id": args[2], "windows": [{"window_id": "w", "layers": [
+                    {"kind": "floating", "blocks": [{"block_id": "picker"}]},
+                    {"kind": "tiled", "blocks": [{"block_id": args[2]}]}]}]})
+            self.assertEqual(args[:3], ("block", "call", "pwd"))
+            self.assertNotEqual(args[-1], "picker")
+            return json.dumps({"pwd": (linked if args[-1] == "linked" else subdir).as_uri()})
+
+        with patch.dict(self.w, rex=cli, sessions=lambda: live, open_session=MagicMock(side_effect=AssertionError)):
+            for name in ("main", "master"):
+                if name == "master":
+                    self.git("branch", "-m", name)
+                    self.w["session_file"](self.root).unlink()
+                self.assertEqual(self.select_branch(linked, "refs/heads/" + name), ("original", self.root.name))
+                self.assertEqual(self.w["review_destination"](str(subdir), {}),
+                                 ("original", self.root.name, "original"))
+            self.assertIsNone(self.w["review_destination"](str(subdir), {"root": str(linked)}))
+            self.assertIsNone(self.w["review_destination"](str(subdir), {"branch": "other"}))
+            live.pop("duplicate")
+            live["original"] = "custom"
+            self.assertEqual(self.select_branch(linked, "refs/heads/master"), ("original", "custom"))
+            live["extra"] = "custom2"
+            with self.assertRaisesRegex(ValueError, "多个"):
+                self.w["review_destination"](str(self.root), {})
+            live.clear()
+            live["linked"] = self.root.name
+            with self.assertRaisesRegex(ValueError, "核实"):
+                self.w["review_destination"](str(self.root), {})
 
     def test_init_current_checkout_uses_invoking_session(self):
         rex = MagicMock()

@@ -278,12 +278,12 @@ Press **Ctrl+Q**, release both keys, then press a letter. Enable **Remote Contro
 | `prefix + 1..9` | Go to tab |
 | `prefix + l` | Toggle to the other of the two most recently used sessions |
 | `prefix + b` | Launch or resume an agent, or start several in independent worktrees |
-| `prefix + a` | Search agents and accept reviews. Ctrl+D uses the same worktree and session removal as prefix+w |
+| `prefix + a` | Press Enter once to close the overview and focus the selected agent, including on an inactive tab. For an offline review, Enter visits an existing session for the recorded checkout. Ctrl+X accepts reviews. Ctrl+D removes worktrees as in prefix+w |
 | `prefix + shift+a` | Cycle backwards through all agent panes, including idle panes |
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
 | `prefix + d` | Jump to the newest unopened completion outside the current pane |
 | `prefix + f` | Pick an existing Rex session with fzf and preview |
-| `prefix + w` | Manage branches and worktrees. Ctrl+D removes a clean idle worktree and its matching Rex session immediately. Confirm once for local changes, active or unknown agent status, or an agent running from the primary root while its terminal remains in the worktree |
+| `prefix + w` | Returning to the primary checkout reuses its existing project session. Ctrl+D removes a clean idle worktree and its matching Rex session immediately. Confirm once for local changes, active or unknown agent status, or an agent running from the primary root while its terminal remains in the worktree |
 | `prefix + p` | Open the Git sessionizer floating layer (`tmux-sessionizer --rex`) with Remote Control |
 | `prefix + g` | Toggle the session's gitu floating pane |
 | `prefix + n` | Toggle the session's Neovim floating pane |

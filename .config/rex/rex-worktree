@@ -179,6 +179,72 @@ def open_init_window(sid, target, command):
         "--shell=none", "--json", "--", *command)
 
 
+def checkout_pane(sid, target):
+    """Match a real terminal, never a floating picker or a nested worktree."""
+    view = json.loads(rex("session", "inspect", sid, "--json", timeout=3))
+    if view["session_id"] != sid:
+        raise ValueError("Rex 会话已变化，请刷新")
+    for window in sorted(view["windows"], key=lambda w: w["window_id"] != view.get("active_window_id")):
+        for layer in window["layers"]:
+            if layer.get("kind") != "tiled":
+                continue
+            for block in sorted(layer.get("blocks", []),
+                                key=lambda b: b["block_id"] != window.get("focused_block_id")):
+                bid = block["block_id"]
+                try:
+                    checkout = terminal_checkout(bid)
+                    if checkout is None:
+                        directory = block_dir(bid)
+                        checkout = directory and worktree_root(directory)
+                    if checkout == target:
+                        return bid
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    continue
+
+
+def existing_checkout(target, primary, label):
+    live = sessions()
+    cached = cached_id(target)
+    preferred = [sid for sid, name in live.items() if primary and name == target.name]
+    if live.get(cached) == label:
+        preferred.append(cached)
+    preferred.extend(sid for sid, name in live.items() if name == label)
+    for sid in dict.fromkeys(preferred):
+        bid = checkout_pane(sid, target)
+        if bid:
+            return sid, live[sid], bid
+    # A project session can have a custom name. Only reuse a unique directory match.
+    def inspect(sid):
+        try:
+            return checkout_pane(sid, target)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+
+    others = [sid for sid in live if sid not in preferred]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        matches = [(sid, live[sid], bid) for sid, bid in zip(others, pool.map(inspect, others)) if bid]
+    if len(matches) > 1:
+        raise ValueError("多个 Rex 会话匹配此工作树，请用 prefix+f 选择")
+    if matches:
+        return matches[0]
+    if preferred:
+        raise ValueError("未能核实已有会话的工作目录，请用 prefix+f 选择")
+
+
+def review_destination(directory, summary):
+    if not directory or not os.path.isabs(directory) or not Path(directory).is_dir():
+        return None
+    target = Path(git(directory, "rev-parse", "--show-toplevel", timeout=2))
+    root, paths, _ = branches(target)
+    ref = next((key for key, path in paths.items() if path == target), None)
+    if not ref or summary.get("root", str(target)) != str(target):
+        return None
+    name = display_name(ref)
+    if summary.get("end_branch", summary.get("branch", name)) != name:
+        return None
+    return existing_checkout(target, root == target, f"{root.name}-{name}")
+
+
 def open_session(target, label, command=None):
     if label.startswith("-"):
         raise ValueError("Rex 会话名不能以 - 开头")
@@ -783,6 +849,15 @@ def panel(cwd):
                         raise ValueError("无法确定当前 Rex 会话，请在 Rex 中打开面板")
                     open_init_window(source, directory, command)
                 return
+            if directory == root:
+                with placement_lock(False):
+                    match = existing_checkout(directory, True, label)
+                    if match:
+                        sid, existing_label, _ = match
+                        if command:
+                            open_init_window(sid, directory, command)
+                        return sid, existing_label or label
+                    return open_session(directory, label, command)
             return open_session(directory, label, command)
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             print(printable(exc))

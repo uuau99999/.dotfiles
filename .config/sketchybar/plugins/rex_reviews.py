@@ -214,6 +214,19 @@ def accept_selected(keys, records, rows=None):
         checks.accept(selected)
 
 
+def jump_match(key, record, live, rex):
+    """Validate the destination and distinguish a turn jump from a pane-only visit."""
+    bid = record["block"] if record else key
+    row = live.get(bid)
+    if not row or (record and row[2] != record["app"]):
+        raise ValueError("原 Agent 已离线，可用 Ctrl-G 或 Ctrl-N 查看工作目录")
+    if not record or (len(row) > 7 and row[7] in (key[7:], record["status_time"])):
+        return True
+    if record["cwd"] and working_directory(rex, bid) == record["cwd"]:
+        return False
+    raise ValueError("此终端已切换任务且目录不匹配，可用 Ctrl-G 或 Ctrl-N 查看原目录")
+
+
 def action(key, record, shortcut, rex, live):
     bid = record["block"] if record else key
     path = DIRECTORY / (key.removeprefix("review:") + ".json") if record else None
@@ -234,12 +247,7 @@ def action(key, record, shortcut, rex, live):
         input("按 Enter 返回概览…")
         return
     if not shortcut:
-        if record and bid in live and live[bid][2] == record["app"]:
-            marker = live[bid][7] if len(live[bid]) > 7 else None
-            if marker not in (key.removeprefix("review:"), record["status_time"]):
-                raise ValueError("此终端已切换任务，可用 Ctrl-G 或 Ctrl-N 查看原目录")
-        if bid not in live or (record and live[bid][2] != record["app"]):
-            raise ValueError("原 Agent 已离线，可用 Ctrl-G 或 Ctrl-N 查看工作目录")
+        jump_match(key, record, live, rex)
         return bid
     cwd = record["cwd"] if record else working_directory(rex, bid)
     if not cwd or not Path(cwd).is_dir():

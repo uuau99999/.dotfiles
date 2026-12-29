@@ -217,7 +217,8 @@ class Tasks(unittest.TestCase):
         app = {"client_id": "mac", "info": {"kind": "app", "platform": "macos"}}
         window = {"window_id": "w", "focused_block_id": focused,
                   "layers": [{"blocks": [{"block_id": bid}]}]}
-        return json.dumps({"session_id": "s", "windows": [window], "clients": [app] if connected else []})
+        return json.dumps({"session_id": "s", "active_window_id": "w", "windows": [window],
+                           "clients": [app] if connected else []})
 
     @patch.object(subprocess, "run")
     @patch.object(rex, "rex")
@@ -228,6 +229,18 @@ class Tasks(unittest.TestCase):
         self.assertEqual(cli.call_count, 2)
         self.assertEqual(cli.call_args_list[0].args, ("session", "inspect", "b", "--json"))
         self.assertEqual(cli.call_args.args[3], "session.select")
+
+    @patch.object(rex, "rex")
+    def test_inactive_tab_remembers_target_but_still_needs_window_focus(self, cli):
+        view = json.loads(self.session_view(focused="b"))
+        view["active_window_id"] = "other"
+        cli.side_effect = [json.dumps(view), "", ""]
+        self.assertEqual(rex.focus_block("b", activate=False), "s")
+        self.assertEqual([call.args for call in cli.call_args_list], [
+            ("session", "inspect", "b", "--json"),
+            ("window", "focus", "w", "-s", "s"),
+            ("-C", "mac", "do", "session.select", "session_id=s", "window_id=w", "--json"),
+        ])
 
     @patch.object(subprocess, "run")
     @patch.object(rex, "rex")
@@ -247,6 +260,23 @@ class Tasks(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ui.mouse(["tasks", "unread", "other"])
         self.assertIn("a", self.ui.unread)
+
+    def test_close_only_invoking_overview_layer(self):
+        pane = {"block_id": "picker", "label": "agent-overview"}
+        layer = {"kind": "floating", "blocks": [pane]}
+        view = {"session_id": "source", "windows": [{"window_id": "win", "layers": [layer]}]}
+        for kind, label, bid, count in [("floating", "agent-overview", "picker", 1),
+                                       ("base", "agent-overview", "picker", 1),
+                                       ("floating", "agent-picker", "picker", 1),
+                                       ("floating", "agent-overview", "other", 1),
+                                       ("floating", "agent-overview", "picker", 2)]:
+            layer.update(kind=kind, blocks=[dict(pane, label=label, block_id=bid)] * count)
+            with patch.object(rex, "rex", return_value=json.dumps(view)) as cli:
+                rex.close_overview("source", "picker")
+                if (kind, label, bid, count) == ("floating", "agent-overview", "picker", 1):
+                    self.assertEqual(cli.call_args.args, ("block", "close", "-s", "source", "-w", "win", "picker"))
+                else:
+                    cli.assert_called_once_with("session", "inspect", "source", "--json")
 
     def test_overview_age_filter_only_affects_resting_rows(self):
         for bid, status in (("a", "working"), ("b", "blocked"), ("c", "error"),
@@ -296,7 +326,7 @@ class Tasks(unittest.TestCase):
         rows.side_effect = [[], [["b", "运行中", "Codex", "repo", "title", "45:00", "progress"]]]
         run.side_effect = [subprocess.CompletedProcess([], 1, "prog\nctrl-r\n"),
                            subprocess.CompletedProcess([], 0, "prog\n\nb\n")]
-        self.assertEqual(rex.overview(), "b")
+        self.assertEqual(rex.overview(), ("b", "b"))
         self.assertIn("--preview-window=right:42%:wrap", run.call_args.args[0])
         self.assertIn("prog", run.call_args.args[0])
         self.assertIn("progress", run.call_args.kwargs["input"])
@@ -683,6 +713,68 @@ class Reviews(unittest.TestCase):
                 rex.request_review(old)
             self.assertEqual(len(rex.reviews.pending()), 1)
 
+    def test_overview_pick_legacy_listener_uses_two_fields(self):
+        with patch.object(rex, "ROOT", self.cwd), patch.dict(os.environ, REX_BLOCK="picker"):
+            for version in (None, "", "old"):
+                if version is not None:
+                    (self.cwd / "lock").write_text(version)
+                self.assertEqual(rex.overview_pick("block:1", "review:key"), ["block:1", "picker"])
+
+    def test_overview_enter_closes_then_jumps_without_second_prompt(self):
+        (self.cwd / "lock").write_text("overview-v2\n")
+        key, record = self.finish()
+        for mode in ("review", "later", "ordinary"):
+            if mode == "later":
+                self.state("working")
+                self.state("done")
+                self.ui.reviews.turns["block:1"].completed.result(timeout=5)
+            selected = "block:1" if mode == "ordinary" else key
+            events = []
+            with patch.object(rex, "ROOT", self.cwd), patch.dict(os.environ, REX_BLOCK="picker", REX_LAUNCH_SOURCE="source"), \
+                    patch.object(rex, "task_rows", side_effect=lambda: list(self.ui.task_rows())), \
+                    patch.object(rex, "rex", self.cli), patch.object(rex.socket, "socket") as sock, \
+                    patch.object(rex, "close_overview", side_effect=lambda *args: events.append(args)), \
+                    patch.object(rex, "focus_block", side_effect=lambda bid, **kw: events.append((bid,))), \
+                    patch("builtins.input", side_effect=AssertionError), \
+                    patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+                        [], 0, f"query\n\n{selected}\n")) as pick:
+                rex.task_command("overview", "")
+                self.assertEqual(pick.call_count, 1)
+                payload = sock.return_value.__enter__.return_value.sendto.call_args.args[0]
+                self.ui.mouse(json.loads(payload))
+            self.assertEqual(events, [("source", "picker"), ("block:1",)])
+            self.assertEqual("block:1" in self.ui.unread, mode == "later")
+            self.assertEqual(rex.reviews.pending()[key[7:]], record)
+
+    def test_offline_review_visits_existing_checkout_without_accepting(self):
+        key, record = self.finish()
+        find = Mock(return_value=("project", "repo", "original"))
+        with patch.object(rex, "task_rows", return_value=[]), \
+                patch("runpy.run_path", return_value={"review_destination": find}), \
+                patch.dict(os.environ, REX_LAUNCH_SOURCE="linked"), \
+                patch.object(rex, "remember_switch") as remember, \
+                patch.object(rex, "focus_block", return_value="project") as focus, \
+                patch("builtins.input", side_effect=AssertionError), \
+                patch.object(subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0, f"query\n\n{key}\n")]):
+            rex.task_command("overview", "")
+        find.assert_called_once_with(str(self.cwd), {})
+        focus.assert_called_once_with("original", activate=False, expected_session="project")
+        remember.assert_called_once_with("linked", "project")
+        self.assertEqual(rex.reviews.pending()[key[7:]], record)
+
+    def test_offline_enter_shows_inline_notice_without_prompt(self):
+        key, _ = self.finish()
+        with patch.object(rex, "visit_review_checkout", return_value=False), \
+                patch.object(rex, "task_rows", return_value=[]), \
+                patch("builtins.input", side_effect=AssertionError), \
+                patch.object(subprocess, "run", side_effect=[
+                    subprocess.CompletedProcess([], 0, f"query\n\n{key}\n"),
+                    subprocess.CompletedProcess([], 130)]) as pick:
+            self.assertIsNone(rex.overview())
+        self.assertIn("原 Agent 已离线", " ".join(pick.call_args.args[0]))
+        self.assertIn("query", pick.call_args.args[0])
+
     def test_read_and_accept_are_independent(self):
         key, record = self.finish()
         self.state("idle")
@@ -730,8 +822,9 @@ class Reviews(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertEqual(len(rex.reviews.pending()), 2)
         live = {row[0]: row for row in self.ui.task_rows()}
+        self.assertFalse(rex.reviews.jump_match(first, older, live, self.cli))
         with self.assertRaisesRegex(ValueError, "切换任务"):
-            rex.reviews.action(first, older, "", self.cli, live)
+            rex.reviews.action(first, dict(older, cwd="/different"), "", self.cli, live)
         self.assertEqual(rex.reviews.action(second, newer, "", self.cli, live), "block:1")
         with patch("builtins.print"), patch("builtins.input", return_value="y"):
             rex.reviews.action(first, older, "ctrl-x", self.cli, live)
