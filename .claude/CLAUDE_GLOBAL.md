@@ -26,9 +26,8 @@
 
 ### JS/TS Projects Only (skip if no `package.json`)
 
-- Run `tsc --noEmit` to verify type checking for TypeScript files
-- Run ESLint/Prettier checks before committing (if configured)
-- Run `npm run build` or `tsc --noEmit` after multi-file refactoring
+- Use the project's own configured type-check / lint / build scripts (read its CLAUDE.md / AGENTS.md and package.json first); if the project pins stack-specific tools (e.g. pnpm + vp/oxlint), follow those instead of npm/eslint
+- Never override a project's package-manager or linter choices with a fixed command; when project-level CLAUDE.md/AGENTS.md conflicts with this file, the project file wins
 - When initializing a JS/TS project, configure `.claude/settings.json` with PostToolUse hooks for eslint --fix and prettier --write on Edit/Write
 
 ## Hooks Configuration
@@ -92,7 +91,7 @@
 ### Build Verification by Language
 
 - **Go projects**: always run `goimports` and `go build` after proto changes
-- **TypeScript/Vue projects**: run `oxlint` and type-check after changes
+- **TypeScript/Vue projects**: run the project's configured lint and type-check (e.g. `vp check` or `oxlint` + `vue-tsc`, per project config) after changes
 - Always verify builds pass before committing
 
 ## Rex task titles
