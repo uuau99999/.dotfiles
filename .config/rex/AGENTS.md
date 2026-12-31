@@ -113,7 +113,7 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
   Resolve the window and macOS client from one live session inspection.
   Activate Rex only for dashboard clicks.
   Focus an inactive window by ID before session.select, even if the window remembers the target block. Skip redundant block focus when the selected window already focuses the target.
-  Only acknowledge completions after successful focus.
+  Only acknowledge completions after successful focus. Manual foreground focus clears the matching completion across sessions, windows and split panes. Keep review acceptance independent.
   Keep unopened items independent of the three recent rows.
 
 ## Animation

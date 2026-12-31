@@ -212,13 +212,13 @@ Agent navigation requires Rex Remote Control and the macOS SketchyBar listener. 
 
 Both `prefix+a` and `prefix+j` start a fresh floating terminal and read the current task list on every invocation. Enter or Esc ends the picker process. As the highlight moves in either picker, the right pane shows agent status, duration, the available public update and, for a local repository, the branch and change count. Highlighting a pending review in `prefix+a` shows its saved Git comparison and verification results even offline. Previewing leaves unread and acceptance state unchanged. Ctrl+/ toggles the preview. Enter focuses the selected pane. Esc leaves the queue unchanged.
 
-Only transitions from active to done or idle during this listener session count as unopened. Successful jumps or clicks through the Rex dashboard clear the flag. Manual tab switches do not. Starting another turn, changing owners, closing the pane or restarting the listener clears it too. The queue can exceed the three recent dashboard rows.
+Only transitions from active to done or idle during this listener session count as unopened. Successful jumps and dashboard clicks clear the flag. Manual session, tab and pane changes also count when Rex is in front. The listener checks the focused pane roughly once a second while unread completions exist. Brief visits between checks can be missed. Background tabs and preview rows stay unread. Starting another turn, changing owners, closing the pane or restarting the listener clears it too. The queue can exceed the three recent dashboard rows.
 
 ## Review a delivery
 
 | Indicator in `prefix+a` | Meaning | What clears it |
 | --- | --- | --- |
-| 完成·未读 | A turn finished and you have not visited it through the task UI | Jump to the pane through the picker or dashboard |
+| 完成·未读 | A turn finished and has not been viewed | Focus the pane in foreground Rex, jump through the picker or click the dashboard |
 | 待验收 | A delivery is saved for your review | Ctrl+X, inspect the selection and confirm with `y` |
 | 待验收·未读 | Both apply | Visiting clears unread. The delivery stays until acceptance |
 

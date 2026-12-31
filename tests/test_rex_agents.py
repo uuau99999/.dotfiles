@@ -124,6 +124,58 @@ class Tasks(unittest.TestCase):
         self.assertEqual(list(self.ui.unread), ["a", "b"])
         self.assertEqual(len(self.ui.recent), 3)
 
+    @patch.object(rex, "rex")
+    @patch.object(subprocess, "check_output")
+    def test_manual_read_requires_frontmost_active_window_and_exact_pane(self, osa, cli):
+        osa.return_value = ""
+        self.assertIsNone(rex.focused_block(foreground_only=True))
+        self.assertIn("if frontmost", osa.call_args.args[0][-1])
+        cli.assert_not_called()
+        osa.return_value = "host/session:visible"
+        cli.return_value = json.dumps({"active_window_id": "active", "windows": [
+            {"window_id": "hidden", "focused_block_id": "remembered"},
+            {"window_id": "active", "focused_block_id": "selected"}]})
+        self.assertEqual(rex.focused_block(foreground_only=True), "selected")
+        cli.assert_called_once_with("session", "inspect", "session:visible", "--json")
+        osa.side_effect = subprocess.TimeoutExpired("osascript", 1)
+        self.assertIsNone(rex.focused_block(foreground_only=True))
+
+    def test_manual_read_probe_only_clears_focused_completion(self):
+        pool = Mock()
+        self.ui.sync_manual_reads(pool)
+        pool.submit.assert_not_called()
+        self.finish("a")
+        self.finish("b")
+        recent = list(self.ui.recent)
+        with patch.object(rex, "monotonic", return_value=10):
+            for focus in (None, "picker", "b"):
+                pool.submit.reset_mock()
+                pool.submit.return_value = Future()
+                self.ui.read_after = 0
+                self.ui.sync_manual_reads(pool)
+                self.ui.sync_manual_reads(pool)
+                pool.submit.assert_called_once_with(rex.focused_block, foreground_only=True)
+                self.assertEqual(list(self.ui.unread), ["a", "b"])
+                pool.submit.return_value.set_result(focus)
+                self.ui.sync_manual_reads(pool)
+        self.assertEqual(list(self.ui.unread), ["a"])
+        self.assertEqual(self.ui.target("unread", "b"), "a")
+        self.assertEqual(self.ui.recent, recent)
+        rows = {row[0]: row[1] for row in self.ui.task_rows()}
+        self.assertEqual(rows["a"], "未查看")
+        self.assertNotEqual(rows["b"], "未查看")
+
+    def test_delayed_manual_focus_never_reads_a_later_completion(self):
+        self.finish("a")
+        pool = Mock()
+        pool.submit.return_value = Future()
+        self.ui.sync_manual_reads(pool)
+        self.finish("a")
+        self.finish("b")
+        pool.submit.return_value.set_result("a")
+        self.ui.sync_manual_reads(pool)
+        self.assertEqual(list(self.ui.unread), ["a", "b"])
+
     def test_stale_completions(self):
         for bid in "abcd":
             self.finish(bid)
@@ -782,6 +834,34 @@ class Reviews(unittest.TestCase):
             self.assertIsNone(rex.overview())
         self.assertIn("原 Agent 已离线", " ".join(pick.call_args.args[0]))
         self.assertIn("query", pick.call_args.args[0])
+
+    def test_manual_focus_reads_review_without_acceptance(self):
+        key, record = self.finish()
+        self.assertEqual(self.rows()[0][1], "待验收·未读")
+        pool = Mock()
+        pool.submit.return_value = Future()
+        self.ui.sync_manual_reads(pool)
+        pool.submit.return_value.set_result("block:1")
+        self.ui.sync_manual_reads(pool)
+        self.assertEqual(self.rows()[0][1], "待验收")
+        self.assertEqual(rex.reviews.pending()[key[7:]], record)
+
+    def test_older_review_visit_is_preserved_until_manual_return(self):
+        key, _ = self.finish()
+        self.state("working")
+        self.state("done")
+        with patch.object(rex, "rex", self.cli), patch.object(rex, "focus_block"), \
+                patch.object(rex, "close_overview"), patch.object(rex, "remember_switch"):
+            self.ui.mouse(["tasks", "pick", ["block:1", "picker", "source", key]])
+        pool = Mock()
+        for bid in ("block:1", "other", "block:1"):
+            self.assertIn("block:1", self.ui.unread)
+            self.ui.read_after = 0
+            pool.submit.return_value = Future()
+            self.ui.sync_manual_reads(pool)
+            pool.submit.return_value.set_result(bid)
+            self.ui.sync_manual_reads(pool)
+        self.assertNotIn("block:1", self.ui.unread)
 
     def test_read_and_accept_are_independent(self):
         key, record = self.finish()

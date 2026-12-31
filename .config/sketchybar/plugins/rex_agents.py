@@ -97,19 +97,22 @@ def click_script(bid):
     return "click_script=" + (shlex.join([sys.executable, __file__, "focus", bid]) if bid else ":")
 
 
-def focused_block():
+def focused_block(*, foreground_only=False):
     # Rex's scripting dictionary identifies the last visible GUI session.
     # whoami identifies the calling terminal instead.
     try:
-        sid = subprocess.check_output([
-            "/usr/bin/osascript", "-e", 'if application "Rex" is running then tell application "Rex" to get id of current session'
-        ], text=True, timeout=1, stderr=subprocess.DEVNULL).strip().split("/")[-1]
+        # The last visible session is useful for dashboard highlighting even
+        # while another app is active. Reading a completion requires foreground.
+        query = "if frontmost then return id of current session" if foreground_only else "return id of current session"
+        script = f'if application "Rex" is running then\n tell application "Rex"\n {query}\n end tell\nend if'
+        sid = subprocess.check_output(["/usr/bin/osascript", "-e", script],
+                                      text=True, timeout=1, stderr=subprocess.DEVNULL).strip().split("/")[-1]
         if not sid.startswith("session:"):
             return None
         view = json.loads(rex("session", "inspect", sid, "--json"))
         return next((w.get("focused_block_id") for w in view["windows"]
                      if w["window_id"] == view["active_window_id"]), None)
-    except (subprocess.SubprocessError, KeyError, ValueError, OSError):
+    except (subprocess.SubprocessError, KeyError, TypeError, ValueError, OSError):
         return None
 
 
@@ -472,10 +475,32 @@ class Island:
         self.cycle_order = []
         self.cycle_focus = None
         self.unread = {}
+        self.read_probe = None
+        self.read_after = 0
+        self.preserved_visit = None
         self.recent = []
         self.finished_at = {}
         self.connected = False
         self.completion_until = 0
+
+    def sync_manual_reads(self, pool):
+        # Session changes in the macOS app do not always emit a block focus event.
+        # Keep slow AppleScript/Rex calls off the socket and status event loop.
+        if self.read_probe:
+            future, snapshot = self.read_probe
+            if not future.done():
+                return
+            self.read_probe = None
+            bid = future.result()
+            if bid:
+                if self.preserved_visit and self.preserved_visit[0] != bid:
+                    self.preserved_visit = None
+                if (bid in snapshot and self.unread.get(bid) == snapshot[bid]
+                        and self.preserved_visit != (bid, snapshot[bid])):
+                    self.unread.pop(bid)
+        if self.unread and monotonic() >= self.read_after:
+            self.read_after = monotonic() + 0.6
+            self.read_probe = pool.submit(focused_block, foreground_only=True), self.unread.copy()
 
     def checkpoint(self):
         # Persist lifecycle metadata only, never titles, replies or tool arguments.
@@ -845,8 +870,13 @@ class Island:
             if name in self.agents:
                 target = focus_block(name, activate=not from_rex)
                 self.cycle_focus = name if cycling else None
+                # A probe started before the jump can still report the old pane.
+                self.read_probe = None
+                self.preserved_visit = None
                 if acknowledge:
                     self.unread.pop(name, None)
+                elif name in self.unread:
+                    self.preserved_visit = (name, self.unread[name])
                 remember_switch(source, target)
         elif sender == "forced":
             self.last.clear()
@@ -1463,8 +1493,11 @@ def serve(pool, review_pool):
                 scans = Reconciler()
             if stream:
                 scans.tick(ui, pool)
+                ui.sync_manual_reads(pool)
             for key, _ in sel.select(0.25):
                 if key.fileobj is tasks:
+                    # Apply a completed probe before handing a new picker its first snapshot.
+                    ui.sync_manual_reads(pool)
                     try:
                         with tasks.accept()[0] as client:
                             client.settimeout(0.03)
@@ -1560,7 +1593,7 @@ def main():
         return
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     if sys.argv[1:] == ["listen"]:
-        with ThreadPoolExecutor(max_workers=1) as pool, ThreadPoolExecutor(max_workers=3) as review_pool:
+        with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=3) as review_pool:
             serve(pool, review_pool)
         return
     sender = os.getenv("SENDER", "forced")
