@@ -53,6 +53,10 @@ in
   fonts.fontconfig.enable = true;
 
   home.file = {
+    ".local/bin/sessionizer" = {
+      source = ../.local/bin/sessionizer;
+      executable = true;
+    };
     ".vimrc".source = ../.vimrc;
     ".config/starship.toml".source = ../.config/starship.toml;
     ".config/yazi/yazi.toml".source = ../.config/yazi/yazi.toml;

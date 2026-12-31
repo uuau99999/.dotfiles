@@ -62,7 +62,7 @@ in
         . '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh'
       fi
       # tmux fzf keymapping
-      # bindkey -s ^p "~/.dotfiles/.config/tmux/tmux-sessionizer\n"
+      # bindkey -s ^p "~/.dotfiles/.local/bin/sessionizer\n"
       # bindkey -s ^f "~/.dotfiles/.config/tmux/tmux-fzf\n"
       # bindkey -s ^x "~/.dotfiles/.config/tmux/tmux-clear\n"
       # fzf
@@ -192,7 +192,7 @@ in
       down = "docker compose down";
       s = "serie";
       f = "bash ~/.config/tmux/tmux-fzf";
-      p = "bash ~/.config/tmux/tmux-sessionizer";
+      p = "bash ~/.local/bin/sessionizer";
       x = "bash ~/.config/tmux/tmux-clear";
       # herdr: 在 agent panes 间循环切换焦点
       an = "bash ~/.config/herdr/herdr-cycle-agent.sh next";

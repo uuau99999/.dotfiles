@@ -22,7 +22,7 @@ Codex, Cursor, Claude and Grok should read only the linked guides relevant to th
 | Rex keys, titles, worktrees, agent launcher, `docs/rex.md`, `tests/test_rex_worktree.py`, `tests/test_rex_launch.py` | [Rex](.config/rex/AGENTS.md) |
 | Shared subagent policy, `title-rule.md`, Claude `rex-agent` skill | [Rex](.config/rex/AGENTS.md) and [Clients](docs/agents/clients.md) |
 | Dispatch tracking and cleanup, `ai status/wait/result/report/keep/cleanup`, `rex_dispatch.py`, `tests/test_rex_dispatch.py` | [Rex](.config/rex/AGENTS.md) and [SketchyBar](docs/agents/sketchybar.md) |
-| tmux and its helpers | [tmux](.config/tmux/AGENTS.md) and [Rex](.config/rex/AGENTS.md) for shared pickers |
+| Shared `.local/bin/sessionizer`, `tests/test_rex_sessions.py`, tmux and its helpers | [tmux](.config/tmux/AGENTS.md) and [Rex](.config/rex/AGENTS.md) for shared pickers |
 | Status bar, media, workspace indicators, agent hooks, `tests/test_rex_agents.py` | [SketchyBar](docs/agents/sketchybar.md) and [Rex](.config/rex/AGENTS.md) for navigation |
 | Hammerspoon, Spaceman, window routing | [Desktop](docs/agents/desktop.md) |
 | Shell startup and aliases | [Zsh](.config/zsh/AGENTS.md) |

@@ -23,6 +23,7 @@ yy         # yazi with cd-on-exit
 c / ct     # bat / bat $(tv files)
 t          # television
 b / d / i  # npm run build / nr dev / ni
+p          # ~/.local/bin/sessionizer (Rex inside Rex, tmux otherwise)
 tma        # tmux attach
 gup        # git pull --rebase
 git lg     # colorful graph log (all branches)

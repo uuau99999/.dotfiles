@@ -3,7 +3,7 @@
 tmux_running=$(pgrep tmux)
 
 if [[ -z $tmux_running ]]; then
-  ~/.config/tmux/tmux-sessionizer
+  ~/.local/bin/sessionizer
   exit 0
 fi
 

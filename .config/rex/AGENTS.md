@@ -2,7 +2,7 @@
 
 - Config lives in `.config/rex/init.lua`, deployed as a **read-only** symlink. Edit in-repo, then rebuild.
 
-Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the task socket and dashboard rendering see [SketchyBar](../../docs/agents/sketchybar.md).
+Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. Use `~/.local/bin/sessionizer` for all shell pickers and isolated launch selection. For shared picker scripts see [tmux](../tmux/AGENTS.md). For activity hooks, the task socket and dashboard rendering see [SketchyBar](../../docs/agents/sketchybar.md).
 
 ## Task titles
 
@@ -23,8 +23,10 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
 ## Session and repository pickers
 
 - Prefix: **`C-q`**.
-  `prefix+f` uses `tmux-sessionizer --rex-sessions` to pick an existing session by ID with fzf.
-  `prefix+p` runs `tmux-sessionizer --rex` for Git repositories.
+  `prefix+Shift+f` binds directly to the client action `session.switch` (Cmd+K). Enable New Quick Switcher per Mac client for cross-host search. Use `prefix+Left/Right` for client pane history. Keep native navigation independent of server-local picker-pair.
+  `prefix+f` uses `sessionizer --rex-sessions` with the invoking ctx.client_id. Render cached local and remote rows before waiting for Rex. Apply current picker history to cached local rows. Refresh local and remote lists concurrently and persist each completed host before displaying it. Keep the cache per invoking client and exclude preview contents. Keep host, destination client ID and session ID separate from the searchable `🌐 host@session` label. Keep local session names unprefixed. Only select through a unique connected app label on the target server. Test with tests/test_rex_sessions.py.
+  `prefix+p` runs `sessionizer --rex` for Git repositories.
+  For remote list, preview and selection, see the shared SSH path in the tmux guide. Keep client IDs on the target server and fall back to the Rex CLI for custom routes.
   Resolve the Rex executable before launching fzf and pass its quoted path to the preview shell, which can reset PATH.
   Always launch a new floating layer and shell for `prefix+f/p/a/j/w/b`.
   Never park or wake pickers.
@@ -33,17 +35,17 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
   Pass the source ID from Lua and use a non-interactive /bin/sh for previews.
   `cmd+k` retains the native picker.
 
-- `prefix+f/p/w` and isolated launches from `prefix+b` record destination and source IDs in writable `~/.config/rex/picker-pair` after a successful switch.
+- `prefix+f/p/w` and isolated launches from `prefix+b` record same-host destination and source IDs in writable `~/.config/rex/picker-pair` after a successful switch.
   Keep those two IDs first, followed by older live IDs in most recently used order.
   `prefix+f` uses fzf’s default bottom prompt and lists recent sessions first from the bottom, then unvisited sessions in Rex order, with the current session last.
-  `prefix+l` toggles the first two IDs when both sessions exist, otherwise uses `focus_history.reverse` excluding the current session.
+  `prefix+l` queues `client.navigate.back` for a remote action context. Locally, toggle the first two IDs when both sessions exist, otherwise use `focus_history.reverse` excluding the current session. Check both endpoints against session.list before session.select. Fall back to client navigation for foreign IDs.
 - Session names use the repo `basename` with no `tr . _`. Picker sessions start a plain shell in the selected directory. Dispatch starts the agent directly.
 - `pick_git_session` remains in `init.lua` unbound, for rollback to Rex's native palette.
 - Switching the visible session from the script requires Remote Control in Rex Settings > General.
 
 ## Agent launcher
 
-- `prefix+b` opens a fresh `agent-launcher` via `tmux-sessionizer --rex-launch` in the invoking terminal directory. Pass the focused block ID before creating the layer. Target that block for Ctrl-S splits and its session for new tabs.
+- `prefix+b` opens a fresh `agent-launcher` via `sessionizer --rex-launch` in the invoking terminal directory. Pass the focused block ID before creating the layer. Target that block for Ctrl-S splits and its session for new tabs.
 - Deploy `.config/rex/ai` as `~/.local/bin/ai`. Enter opens a tab. Ctrl-R delegates resume to supported clients. Use fixed client arguments and preserve the client's permissions. Outside Rex a regular single launch replaces the CLI with the client. Never run a real agent for a launcher test. Use `tests/test_rex_launch.py` and isolated stub executables.
 - Tab selects multiple clients for Enter. Ctrl-W also isolates a single client. Keep split and resume single-client only. `ai parallel TOPIC CLIENT ...` appends each client key for multiple selections. `ai CLIENT --worktree BRANCH` uses the exact new branch name.
 - Load the adjacent `rex-worktree` helper only for isolated launches. Resolve all executables, preview flat paths and the invoking checkout's HEAD, require confirmation and revalidate the batch before creation. Finish every checkout before opening agent tabs. Never copy local changes, invoke Init or forward the task name as a prompt. Preserve partial work. Focus the first session via the shared switcher. Test with temporary Git repositories and stub clients.
@@ -66,7 +68,7 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
 ## Worktrees
 
 - `prefix+w` runs `open_branch_worktree` from the invoking terminal's reported cwd (foreground cwd fallback).
-  Use a fresh `worktree-manager` layer and `tmux-sessionizer --rex-worktrees`. Reserve stdout for the session ID and label so the shared switcher updates history on success.
+  Use a fresh `worktree-manager` layer and `sessionizer --rex-worktrees`. Reserve stdout for the session ID and label so the shared switcher updates history on success.
   Render the branch list before running status checks. Use a single fzf load event with reload-sync, tracking and fixed row order. The private temporary input contains only paths and refs for this invocation. Never reuse it across opens or Ctrl-R. Revalidate the selected checkout before acting.
   Pass only the hidden numeric row index to the right preview. Resolve it against the same private snapshot as the status worker. Read Git status without optional locks or show the latest commit for a ref without a checkout.
   Put existing worktrees first. Resolve listener task IDs to live Rex foreground directories and prefer the deepest matching checkout. Keep Git usable without the listener.
@@ -88,7 +90,7 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
 
 ## Agent navigation
 
-- `prefix+a` opens a fresh `agent-overview` layer via `tmux-sessionizer --rex-overview`.
+- `prefix+a` opens a fresh `agent-overview` layer via `sessionizer --rex-overview`.
   Share the right preview command with prefix+j. Pass only the hidden ID to the preview process. Ctrl+/ toggles the preview in the overview, full task picker and worktree picker.
   Use two-line fzf records with full hidden block IDs.
   Hide ordinary idle and completed rows after 30 minutes only in this view. Keep pending reviews until explicit Ctrl-X confirmation. Reading and accepting are independent. Ctrl-P toggles pending-only mode. Tab marks exact turns for Ctrl-X. Reject mixed batches and keep other actions single-select. Preserve the query across refresh and filter changes.
@@ -105,7 +107,7 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
   Preserve priority order across consecutive jumps despite read acknowledgements.
   Refresh on membership changes or external focus changes.
   Pass the original focused block to the listener and skip it.
-  `prefix+j` opens a fresh `agent-picker` via `tmux-sessionizer --rex-tasks`.
+  `prefix+j` opens a fresh `agent-picker` via `sessionizer --rex-tasks`.
   Keep the task list and public previews in memory via the user-only `tasks.sock` in the listener cache.
   Preserve full block IDs and record cross-session jumps in picker-pair.
   Resolve the window and macOS client from one live session inspection.

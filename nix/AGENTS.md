@@ -44,6 +44,7 @@ cd ~/.dotfiles && stow .
 │   ├── programs/              # custom package wrappers (sketchybar font, OpenMono Nerd, …)
 │   ├── assets/app-icons/      # Local SketchyBar base, SVG overrides, compiler and generated TTF
 │   └── assets/fonts/          # private fonts (Ioskeley Mono); OpenMono Nerd is fetched, not vendored
+├── .local/bin/sessionizer     # Shared Rex and tmux picker
 ├── .config/                   # Source of truth for app configs
 │   ├── nvim/                  # LazyVim
 │   ├── tmux/
@@ -92,6 +93,7 @@ cd ~/.dotfiles && stow .
 |---------|----------------|
 | Shell | `nix/apps/zsh.nix` → `~/.zshrc.home-manager`; writable `~/.zshrc` sources it (template `.config/zsh/zshrc`) |
 | Neovim package + files | `nix/apps/nvim.nix` → `.config/nvim/` |
+| Shared session picker | `nix/home.nix` → `~/.local/bin/sessionizer` (executable on both platforms) |
 | tmux + helper scripts | `nix/apps/tmux.nix` → `.config/tmux/` |
 | Git + delta | `nix/apps/git.nix` (`git lg` graph log alias) |
 | gitu (TUI git) | flake input `gitu` → `home.packages` via `gituPackage` |

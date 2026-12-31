@@ -167,11 +167,7 @@ local function picker_peer(current)
   file:close()
   local target
   if current == a then target = b elseif current == b then target = a end
-  if not target or target == current then return end
-  local list = rex.call("session.list", {})
-  for _, session in ipairs((list and list.sessions) or {}) do
-    if session.session_id == target then return target end
-  end
+  if target ~= current then return target end
 end
 
 rex.action{
@@ -179,15 +175,30 @@ rex.action{
   title = "Session: Go to Last Session",
   category = "Session",
   run = function(ctx)
+    -- session.select resolves IDs on one server. Only the client owns
+    -- navigation history across hosts, including jumps made by fzf.
+    local function go_back()
+      rex.client.queue("client.navigate.back", {})
+    end
+    if ctx.server and ctx.server ~= "" then return go_back() end
+
     local current = ctx.session_id
     if not current then
       local view = rex.call("session.view", {})
       current = view and view.session_id
     end
-    if not current then return end
+    if not current then return go_back() end
+
+    -- Older clients can omit the server context. Check both endpoints.
+    local list = rex.call("session.list", {})
+    local live = {}
+    for _, session in ipairs((list and list.sessions) or {}) do
+      live[session.session_id] = true
+    end
+    if not live[current] then return go_back() end
 
     local peer = picker_peer(current)
-    if peer then
+    if live[peer] then
       rex.client.queue("session.select", { session_id = peer })
       return
     end
@@ -198,6 +209,7 @@ rex.action{
     })
     if not r then error(err or "focus_history.reverse failed", 0) end
     if not r.reversed or not r.session_id or r.session_id == current then return end
+    if not live[r.session_id] then return go_back() end
     rex.client.queue("session.select", { session_id = r.session_id })
   end,
 }
@@ -376,9 +388,13 @@ local function open_shell_picker(ctx, label, mode, cwd)
 
   local command = {
     "bash",
-    home .. "/.config/tmux/tmux-sessionizer",
+    home .. "/.local/bin/sessionizer",
     mode,
   }
+  if mode == "--rex-sessions" and ctx and ctx.client_id then
+    command[#command + 1] = "--picker-client"
+    command[#command + 1] = ctx.client_id
+  end
   if mode == "--rex-launch" then
     local block = focused_block(view)
     if not block or block == "" then error("No source terminal", 0) end
@@ -489,7 +505,11 @@ rex.bind("ctrl+q>a", "open_agent_overview")
 bind_agent_jump("shift+a", "previous")
 bind_agent_jump("d", "unread")
 rex.bind("ctrl+q>j", "open_agent_picker")
+-- Client navigation spans connected hosts. Keep fzf and its history server-local.
+rex.bind("ctrl+q>shift+f", "session.switch")
 rex.bind("ctrl+q>f", "open_session_picker")
+rex.bind("ctrl+q>left", "client.navigate.back")
+rex.bind("ctrl+q>right", "client.navigate.forward")
 rex.bind("ctrl+q>p", "open_sessionizer")
 rex.bind("ctrl+q>g", "toggle_gitu")
 rex.bind("ctrl+q>n", "toggle_nvim")

@@ -4,7 +4,7 @@ Press **Ctrl+Q**, release both keys, then press a letter. Inside a panel use its
 
 | I want to… | Start here | Next action |
 | --- | --- | --- |
-| Open a repository or return to a session | [`p` / `f`](#move-between-projects) | Search, press Enter, then use `prefix+l` to go back |
+| Open a repository or return to a session | [`p` / `f`](#move-between-projects) | Search, press Enter, then use `prefix+Left` to go back |
 | Talk to an agent myself | [`b`](#launch-an-interactive-agent) | Pick a client and press Enter |
 | Assign work and collect a result | [Ask the current agent](#delegate-a-task) | Specify the task and the checks you want |
 | See who needs me | [`a`](#find-an-agent) | Search by project or message, then press Enter |
@@ -26,13 +26,34 @@ Press **Ctrl+Q**, release both keys, then press a letter. Inside a panel use its
 
 ## Move between projects
 
-Enable **Remote Control** in Rex Settings → General for session switching. Each picker opens fresh. Esc closes it.
+Rex and the Zsh alias `p` use `~/.local/bin/sessionizer`. After upgrading, rebuild Home Manager files, reload Rex with `prefix+r` and start a new shell for the updated alias. Keep your existing `~/.tmux-repo` roots.
+
+On each Mac, open Cmd+Shift+P and choose **Enable New Quick Switcher**. If the command says **Disable**, it is already enabled. Enable **Remote Control** in Rex Settings → General for script-based switching. Each picker opens fresh. Esc closes it.
 
 - **`prefix+p`** searches Git repositories under the roots in `~/.tmux-repo`. Select a repository to focus its matching session or open a shell there.
-- **`prefix+f`** previews existing sessions and selects by session ID. Read upward from the prompt for recent sessions, then unvisited sessions. The current one comes last. Cmd+K opens the built-in Rex picker.
-- **`prefix+l`** toggles the last pair selected via `f`, `p`, `w` or an isolated launch via `b`. Sidebar switches leave that pair intact. Outside the pair, or when a session has closed, Rex uses focus history.
+- **`prefix+Shift+f`** opens the native Sessions list (Cmd+K) across connected hosts. Type a host name to filter or combine it with a session name, e.g. `studio api`, then press Enter. Cmd+P includes blocks.
+- **`prefix+Left` / `prefix+Right`** move back and forward through pane history across hosts (Option+Cmd+[ / Option+Cmd+]). Each press moves one step. Native navigation leaves the host-local picker pair intact.
+- **`prefix+f`** opens fzf. Current-host sessions keep their short names and recent-first order, with the current session last in that group. Other hosts appear as `🌐 studio@api`. Type `studio@` to narrow the list or `studio api` to find a project. Enter selects the exact session on the displayed host. The preview reads the highlighted session on that host.
+  - On the first lookup, each remote host is cached before its rows appear, even while other hosts are still responding. Reopening shows cached local and remote sessions in the current picker order without waiting for Rex. Each opening checks hosts in parallel and refreshes the open list only when the results change. Your search stays in place. A timeout keeps the last known entries, so a temporarily unavailable session may still appear. A successful empty result removes that host’s sessions.
+  - Local and remote session names and routing IDs are cached per invoking client under `$XDG_CACHE_HOME/rex-picker/sessions` (default `~/.cache/rex-picker/sessions`). Preview contents stay out of the cache. Live updates use fzf’s private Unix socket and curl.
+  - Opening fzf queries saved Rex hosts in parallel from the server running the picker. It needs CLI access and a connected Rex app with the same unique client label on the target. Use simple host labels with letters, digits, underscores, dots or hyphens, starting with a letter, digit or underscore.
+  - If a host is offline, inaccessible from the current server, or missing a matching client, try **`prefix+Shift+f`** or Cmd+K on the Mac. Use **`prefix+l`** or **`prefix+Left`** to return immediately after a remote jump. Remote jumps leave the current host’s picker history intact.
+- **`prefix+l`** on a remote host goes back one step in client pane history, even across hosts. If you moved between panes after the jump, the previous pane may still be remote. On the local host it toggles the last pair selected via `f`, `p`, `w` or an isolated launch via `b`. Sidebar switches leave that pair intact. Outside the pair, or when a session has closed, Rex uses focus history.
 - **`prefix+g`**, **`prefix+n`** and **`prefix+m`** toggle Gitu, Neovim and a scratch terminal. Each session shares these floating panes across its tabs. Minimizing leaves the program running.
 - **Ctrl+Tab** and **Ctrl+Shift+Tab** switch tabs, as do **Shift+Cmd+]** and **Shift+Cmd+[**.
+
+### Reuse SSH connections
+
+For hosts configured with a single Rex endpoint matching the SSH alias exactly (e.g. `ssh://studio` for `studio`), install the Rex CLI at `~/.local/bin/rex` on the target. On the machine running fzf, create a private directory with `mkdir -p ~/.ssh/control && chmod 700 ~/.ssh/control`. Add this to `~/.ssh/config` before conflicting defaults, substituting your target and jump aliases.
+
+```sshconfig
+Host studio studio-jump
+  ControlMaster auto
+  ControlPath ~/.ssh/control/%n-%C
+  ControlPersist 10m
+```
+
+The first request opens SSH. The session list, preview and selection then share the authenticated connection. Each alias gets its own socket. Check it with `ssh -O check studio`. Idle connections close after ten minutes. Removing the block disables sharing for new connections. Custom endpoints and failed SSH calls use the native Rex route. The native Cmd+K picker is unchanged.
 
 ## Launch an interactive agent
 
@@ -298,7 +319,7 @@ After a rebuild, start a fresh agent conversation. Codex, Grok and OpenCode use 
 | Symptom | What to check |
 | --- | --- |
 | A shortcut does nothing | Release Ctrl after Ctrl+Q. Use the panel shortcuts directly once the picker opens. |
-| A session is missing from `prefix+a` | Try `prefix+j` for older idle agents or `prefix+f` for all sessions. Check that Rex is running. |
+| A session is missing from `prefix+a` | Try `prefix+j` for older idle agents or `prefix+Shift+f` for sessions across connected hosts. Check that Rex is running. |
 | The picker says 监听器离线 or 无法读取 AI 任务 | Run `sketchybar --query rex.agents` and inspect `~/Library/Caches/sketchybar-rex/listener.log`. See [activity setup](../README.md#rex-agent-activity). |
 | A worker is blocked | Open the worker tab in `prefix+a`. Check login, trust, permission requests or a pending question. |
 | `ai wait` timed out | Run `ai status` with the same full ID, then wait again. Relaunching could run the task twice. |

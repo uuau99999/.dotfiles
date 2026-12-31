@@ -11,6 +11,7 @@ rex_mode=0
 sessions_only=0
 task_mode=""
 source_session_arg=""
+picker_client="${REX_CLIENT:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -43,6 +44,19 @@ while [[ $# -gt 0 ]]; do
       task_mode=pick
       shift
       ;;
+    --picker-client)
+      [[ $# -ge 2 ]] || exit 2
+      picker_client="$2"
+      shift 2
+      ;;
+    --rex-preview)
+      [[ $# -eq 3 ]] || exit 2
+      rex_mode=1
+      task_mode=preview
+      preview_host="$2"
+      preview_session="$3"
+      shift 3
+      ;;
     --rex-sessions)
       rex_mode=1
       sessions_only=1
@@ -54,7 +68,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --session-id)
       if [[ $# -lt 2 ]]; then
-        echo "tmux-sessionizer: --session-id needs a value" >&2
+        echo "sessionizer: --session-id needs a value" >&2
         exit 2
       fi
       source_session_arg="$2"
@@ -217,6 +231,51 @@ if [[ "$rex_mode" -eq 1 ]]; then
 
   setup_rex_path
 
+  # Only use a direct CLI for exact SSH aliases explicitly set up for sharing.
+  # A user, port, socket path or alternate endpoint can change the target.
+  can_share_ssh() {
+    local host="$1" config
+    [[ -d "$HOME/.ssh/control" && "$host" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || return 1
+    "$REX_PREVIEW_BIN" --autostart=false --timeout 2s hosts --json 2>/dev/null |
+      jq -e --arg h "$host" '[.hosts[].host | select(.label == $h) | .endpoints] == [["ssh://" + $h]]' >/dev/null || return 1
+    config="$(ssh -G "$host" 2>/dev/null)" || return 1
+    [[ "$config" == *"controlmaster auto"$'\n'* ]] || return 1
+    mux_socket="$(awk '$1 == "controlpath" {sub(/^controlpath /, ""); print; exit}' <<<"$config")"
+    [[ "$mux_socket" == "$HOME/.ssh/control/$host-"* ]]
+  }
+
+  remote_rex() {
+    local host="$1" arg output mux_socket=""
+    local -a transport=(ssh)
+    shift
+    # ssh joins argv into a remote shell command. Only forward simple CLI
+    # tokens and opaque IDs, never session labels or free-form input.
+    for arg in "$@"; do
+      [[ "$arg" =~ ^[a-zA-Z0-9_:./=-]+$ ]] || return 2
+    done
+    if can_share_ssh "$host"; then
+      # The ProxyJump helper otherwise dies with the floating terminal.
+      # Only the first SSH invocation needs a separate process session.
+      if [[ ! -S "$mux_socket" ]]; then
+        transport=(python3 -c 'import os, sys; os.setsid(); os.execvp("ssh", ["ssh", *sys.argv[1:]])')
+      fi
+      if output="$("${transport[@]}" -T -o BatchMode=yes -o ConnectTimeout=4 -o ForwardAgent=no \
+          -o ClearAllForwardings=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=2 \
+          "$host" '~/.local/bin/rex' --autostart=false --timeout 4s "$@" </dev/null 2>/dev/null)"; then
+        if [[ -n "$output" ]]; then printf '%s\n' "$output"; fi
+        return 0
+      fi
+    fi
+    env -u REX_BLOCK -u REX_CLIENT -u REX_SERVER "$REX_PREVIEW_BIN" \
+      --autostart=false --timeout 4s -S "$host" "$@" </dev/null
+  }
+
+  if [[ "$task_mode" == preview ]]; then
+    REX_PREVIEW_BIN="${REX_PREVIEW_BIN:-$(type -P rex)}"
+    remote_rex "$preview_host" capture -s "$preview_session" --trim
+    exit 0
+  fi
+
   if [[ "$task_mode" == launch ]]; then
     REX_LAUNCH_SOURCE="$source_session_arg" python3 "$HOME/.local/bin/ai" --origin "$origin_block" ||
       pause_and_fail "Agent 启动失败，请检查 Rex、fzf 和客户端安装。"
@@ -234,15 +293,166 @@ if [[ "$rex_mode" -eq 1 ]]; then
       continue
     fi
     if ! command -v "$dep" >/dev/null 2>&1; then
-      pause_and_fail "tmux-sessionizer: '$dep' not found in PATH" 127
+      pause_and_fail "sessionizer: '$dep' not found in PATH" 127
     fi
   done
 
   if [[ "$sessions_only" -eq 1 ]]; then
     # The fzf preview shell may reset PATH during startup.
     REX_PREVIEW_BIN="$(type -P rex)"
-    export REX_PREVIEW_BIN
+    REX_PICKER_SCRIPT="${BASH_SOURCE[0]}"
+    export REX_PREVIEW_BIN REX_PICKER_SCRIPT
   fi
+
+  # Client IDs are server-local. Only follow a unique app label across servers.
+  picker_app() {
+    jq -er --arg source "$1" --arg name "$2" '
+      [.clients[] | select(.info.kind == "app" and .connection_state == "connected")
+       | select(if $name != "" then .info.label == $name
+                else $source == "" or .client_id == $source or .info.label == $source end)]
+      | select(length == 1) | .[0]
+      | if $name == "" then .info.label else .client_id end
+      | strings | select(length > 0)'
+  }
+
+  remote_rows() {
+    local host="$1" app="$2" target clients
+    clients="$(remote_rex "$host" client ls --json)" || return 1
+    jq -e '.clients | type == "array"' <<<"$clients" >/dev/null || return 1
+    # A successful response with no unique match invalidates this host's rows.
+    target="$(picker_app "" "$app" <<<"$clients")" || return 0
+    remote_rex "$host" ls --json |
+      jq -r --arg host "$host" --arg client "$target" '
+        .sessions[] | [.session_id, $host, $client,
+          ("🌐 " + $host + "@" + (.label // .session_id))] | @tsv'
+  }
+
+  notify_session_picker() {
+    [[ "$cold" == 0 ]] || return 0
+    for _ in {1..50}; do
+      [[ -d "$REX_PICK_DIR" ]] || return 0
+      if [[ -f "$REX_PICK_DIR/loaded" && -S "$REX_PICK_DIR/fzf.sock" ]]; then
+        printf 'X-API-Key: %s\n' "${FZF_API_KEY:-}" |
+          curl -q --header @- --noproxy '*' --max-time 1 --unix-socket "$REX_PICK_DIR/fzf.sock" \
+            --data-binary 'reload-sync(cat "$REX_PICK_DIR/local" "$REX_SESSION_CACHE")' http://localhost/
+        break
+      fi
+      sleep 0.05
+    done
+  }
+
+  refresh_sessions() (
+    local work app host file
+    work="$(mktemp -d "$cache_dir/probe.XXXXXXXX")" || exit 1
+    trap 'rm -rf -- "$work"' EXIT
+    # A newer picker owns publication once it starts a refresh.
+    if [[ -n "$cache" ]]; then
+      : > "$work/token"
+      ln -f "$work/token" "$cache.owner" || exit 1
+    fi
+    app="$(rex client ls --json | picker_app "$picker_client" "")" || exit 1
+    rex --autostart=false --timeout 3s hosts --json |
+      jq -r '.hosts | map(.host.label | strings | select(test("^[[:alnum:]_][[:alnum:]_.-]*$"))) | unique[]' > "$work/hosts" || exit 1
+    # Serialize completed hosts, publishing each before showing its rows.
+    # Never hold a fast host's result behind a slow or disconnected peer.
+    if [[ -f "$cache" ]]; then
+      awk -F '\t' 'FILENAME == ARGV[1] { keep[$0]=1; next } $2 in keep' \
+        "$work/hosts" "$cache" > "$work/base"
+    else
+      : > "$work/base"
+    fi
+    while IFS= read -r host; do
+      if [[ -n "$host" ]]; then
+        file="$work/host-$host"
+        awk -F '\t' -v host="$host" '$2 != host' "$work/base" > "$work/other"
+        LC_ALL=C sort -s -t $'\t' -k2,2 "$work/other" "$file" > "$work/base" || exit 1
+      fi
+      if [[ -n "$cache" && "$work/token" -ef "$cache.owner" ]] &&
+         ! cmp -s "$work/base" "$cache"; then
+        cp "$work/base" "$work/next" && mv -f "$work/next" "$cache" || exit 1
+        notify_session_picker
+      fi
+      if [[ "$cold" == 1 && -n "$host" ]]; then cat "$file"; fi
+    done < <(
+      while IFS= read -r host; do
+        (
+          if remote_rows "$host" "$app" > "$work/host-$host"; then
+            printf '%s\n' "$host"
+          fi
+        ) &
+      done < "$work/hosts"
+      wait
+      # Also publish removals when no host returned a result.
+      printf '\n'
+    )
+  )
+
+  # Store Rex order, then apply the current picker history on every opening.
+  order_local_rows() {
+    jq -Rrs --arg current "$source_id" --arg history "$history" '
+      ($history | split("\n")) as $recent
+      | split("\n") | map(select(length > 0))
+      | sort_by(split("\t")[0] as $id |
+          if $id == $current then ($recent | length) + 1
+          else ($recent | index($id) // length) end)
+      | .[]'
+  }
+
+  refresh_local_rows() (
+    local tmp
+    tmp="$(mktemp "$cache_dir/local.XXXXXXXX")" || exit 1
+    trap 'rm -f -- "$tmp"' EXIT
+    list_sessions_json |
+      jq -r '.sessions[] | [.session_id, "-", "-", (.label // .session_id)] | @tsv' > "$tmp" || exit 1
+    if [[ "$cold" == 0 ]] && cmp -s "$tmp" "$REX_LOCAL_CACHE"; then return 0; fi
+    if [[ -n "$cache" ]]; then
+      mv -f "$tmp" "$REX_LOCAL_CACHE" || exit 1
+      [[ -d "$REX_PICK_DIR" ]] || exit 0
+      order_local_rows < "$REX_LOCAL_CACHE" > "$REX_PICK_DIR/next-local" || exit 1
+    else
+      order_local_rows < "$tmp" > "$REX_PICK_DIR/next-local" || exit 1
+    fi
+    mv -f "$REX_PICK_DIR/next-local" "$REX_PICK_DIR/local" || exit 1
+    notify_session_picker
+  )
+
+  session_rows() {
+    if [[ "$cold" == 0 ]]; then
+      cat "$snapshot"
+      return
+    fi
+    refresh_local_rows || return 1
+    cat "$REX_PICK_DIR/local"
+    refresh_sessions 2>/dev/null
+  }
+
+  prepare_session_cache() {
+    umask 077
+    cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/rex-picker/sessions"
+    mkdir -p "$cache_dir"
+    REX_PICK_DIR="$(mktemp -d "/tmp/rex-view.XXXXXXXX")"
+    export REX_PICK_DIR
+    trap 'rm -rf -- "$REX_PICK_DIR"' EXIT
+    snapshot="$REX_PICK_DIR/initial"
+    : > "$snapshot"
+    if [[ "$picker_client" =~ ^[a-zA-Z0-9_:.-]+$ ]]; then
+      cache="$cache_dir/$picker_client.tsv"
+      export REX_LOCAL_CACHE="$cache.local"
+    fi
+    if [[ -n "$cache" && -f "$cache" ]]; then
+      cold=0
+      # Older installations have remote rows only. Show those immediately too.
+      [[ -f "$REX_LOCAL_CACHE" ]] || : > "$REX_LOCAL_CACHE"
+      order_local_rows < "$REX_LOCAL_CACHE" > "$REX_PICK_DIR/local"
+      cat "$REX_PICK_DIR/local" "$cache" > "$snapshot"
+      export REX_SESSION_CACHE="$cache"
+      refresh_args=(--no-multi --track --listen="$REX_PICK_DIR/fzf.sock"
+        --bind 'load:execute-silent(touch "$REX_PICK_DIR/loaded")+unbind(load)')
+      # Neither local nor remote Rex calls block the initial fzf input.
+      (trap '' HUP; refresh_local_rows) </dev/null >/dev/null 2>&1 &
+      (trap '' HUP; refresh_sessions) </dev/null >/dev/null 2>&1 &
+    fi
+  }
 
   run_rex_picker_once() {
     if [[ "$task_mode" == overview || "$task_mode" == pick ]]; then
@@ -268,37 +478,40 @@ if [[ "$rex_mode" -eq 1 ]]; then
       session_id="${selected%%$'\t'*}"
       label="${selected#*$'\t'}"
     elif [[ "$sessions_only" -eq 1 ]]; then
-      # Start fzf while Rex and jq populate its input.
+      local cache_dir cache="" snapshot cold=1
+      local -a refresh_args=(--no-multi)
+      prepare_session_cache
+      # Process substitution lets Enter and Esc return before slow probes finish.
       selected="$(
-        list_sessions_json |
-          jq -r --arg current "$source_id" --arg history "$history" '
-            ($history | split("\n")) as $recent
-            | .sessions
-            | sort_by(.session_id as $id |
-                if $id == $current then ($recent | length) + 1
-                else ($recent | index($id) // length) end)
-            | .[] | [.session_id, (.label // .session_id)] | @tsv
-          ' |
-          fzf --with-shell='/bin/sh -c' --layout=default --delimiter=$'\t' --with-nth=2.. --prompt='rex sessions> ' \
-            --preview 'env -u REX_BLOCK "$REX_PREVIEW_BIN" capture -s {1} --trim | tail -n 80' --preview-window=right:60%
+        fzf "${refresh_args[@]}" --with-shell='/bin/sh -c' --layout=default --delimiter=$'\t' --with-nth=4.. --prompt='rex sessions> ' \
+          --preview 'if [ {2} = - ]; then
+            env -u REX_BLOCK "$REX_PREVIEW_BIN" capture -s {1} --trim
+          else
+            /bin/bash "$REX_PICKER_SCRIPT" --rex-preview {2} {1}
+          fi | tail -n 80' --preview-window=right:60% < <(session_rows)
       )" || case $? in
         1|130) return 0 ;;
-        *) pause_and_fail "tmux-sessionizer: could not list or select Rex sessions" ;;
+        *) pause_and_fail "sessionizer: could not list or select Rex sessions" ;;
       esac
       [[ -n "$selected" ]] || return 0
-      session_id="${selected%%$'\t'*}"
-      label="${selected#*$'\t'}"
+      local host target
+      IFS=$'\t' read -r session_id host target label <<<"$selected"
+      if [[ "$host" != "-" ]]; then
+        remote_rex "$host" -C "$target" do session.select session_id="$session_id" ||
+          pause_and_fail "Cannot switch to $label. Check Remote Control or use Cmd+K."
+        return 0
+      fi
     else
       local repo_file="${HOME}/.tmux-repo"
       if [[ ! -f "$repo_file" ]]; then
-        pause_and_fail "tmux-sessionizer: $repo_file file not found"
+        pause_and_fail "sessionizer: $repo_file file not found"
       fi
 
       local roots=()
       read_repo_roots "$repo_file" || true
 
       if [[ ${#roots[@]} -eq 0 ]]; then
-        pause_and_fail "tmux-sessionizer: no existing directories listed in $repo_file"
+        pause_and_fail "sessionizer: no existing directories listed in $repo_file"
       fi
 
       selected="$(
@@ -306,13 +519,13 @@ if [[ "$rex_mode" -eq 1 ]]; then
           fzf --with-shell='/bin/sh -c' --prompt='rex session> ' --preview '"$HOME/.config/tmux/tmux-preview" {}'
       )" || case $? in
         1|130) return 0 ;;
-        *) pause_and_fail "tmux-sessionizer: could not list or select Git directories" ;;
+        *) pause_and_fail "sessionizer: could not list or select Git directories" ;;
       esac
 
       [[ -n "$selected" ]] || return 0
 
       if [[ ! -d "$selected" ]]; then
-        pause_and_fail "tmux-sessionizer: $selected not found"
+        pause_and_fail "sessionizer: $selected not found"
       fi
 
       if [[ "$selected" != /* ]]; then
@@ -321,44 +534,45 @@ if [[ "$rex_mode" -eq 1 ]]; then
 
       label="${selected##*/}"
       if ! sessions_json="$(list_sessions_json)"; then
-        pause_and_fail "tmux-sessionizer: could not list Rex sessions (rex ls --json / rex session ls --json)"
+        pause_and_fail "sessionizer: could not list Rex sessions (rex ls --json / rex session ls --json)"
       fi
       session_id="$(find_session_id "$sessions_json" "$label")"
 
       if [[ -z "$session_id" ]]; then
         local create_json=""
         if ! create_json="$(rex new "$label" --cwd "$selected" --json)"; then
-          pause_and_fail "tmux-sessionizer: rex new failed for '$label'"
+          pause_and_fail "sessionizer: rex new failed for '$label'"
         fi
         session_id="$(jq -r '.session_id // empty' <<<"$create_json")"
         if [[ -z "$session_id" ]]; then
           if ! sessions_json="$(list_sessions_json)"; then
-            pause_and_fail "tmux-sessionizer: created session '$label' but could not list sessions"
+            pause_and_fail "sessionizer: created session '$label' but could not list sessions"
           fi
           session_id="$(find_session_id "$sessions_json" "$label")"
         fi
         if [[ -z "$session_id" ]]; then
-          pause_and_fail "tmux-sessionizer: created session '$label' but could not read its id
+          pause_and_fail "sessionizer: created session '$label' but could not read its id
 ${create_json}"
         fi
       fi
     fi
 
     local client_id="${REX_CLIENT:-}"
+    if [[ "$sessions_only" -eq 1 ]]; then client_id="$picker_client"; fi
     if [[ -z "$client_id" ]]; then
       local clients_json
       if ! clients_json="$(rex client ls --json)"; then
-        pause_and_fail "tmux-sessionizer: rex client ls --json failed"
+        pause_and_fail "sessionizer: rex client ls --json failed"
       fi
       client_id="$(pick_app_client "$clients_json")"
     fi
     if [[ -z "$client_id" ]]; then
-      pause_and_fail "tmux-sessionizer: no Rex app client found. Open Rex and retry."
+      pause_and_fail "sessionizer: no Rex app client found. Open Rex and retry."
     fi
 
     local select_output=""
     if ! select_output="$(rex -C "$client_id" "do" session.select session_id="$session_id" 2>&1)"; then
-      pause_and_fail "tmux-sessionizer: could not switch to session '$label'
+      pause_and_fail "sessionizer: could not switch to session '$label'
 ${select_output}
 
 Enable Remote Control in Rex Settings > General, then retry."

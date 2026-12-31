@@ -100,6 +100,7 @@ home-manager switch --flake ~/.dotfiles/nix/#dev --impure
 │   ├── apps/                    # Per-app home-manager modules
 │   ├── programs/                # Custom derivations (hammerspoon, sketchybar, openmono-nerd)
 │   └── assets/fonts/            # Private fonts copied to ~/Library/Fonts (Ioskeley Mono)
+├── .local/bin/sessionizer       # Shared Rex and tmux picker
 ├── .config/
 │   ├── nvim/                    # LazyVim config
 │   ├── tmux/                    # tmux.conf + helper scripts
@@ -236,7 +237,7 @@ Hammerspoon stays in place for app launchers and input-method switching. Auto-re
 | `prefix + m` | Floax floating pane |
 | `M-Up` / `M-Down` | Select pane vertically |
 
-Shell shortcuts (outside tmux): `p` sessionizer · `f` tmux-fzf · `x` clear · `an`/`ap` herdr agent cycle · `tn`/`tp` herdr tab cycle.
+Shell shortcuts (outside tmux): `p` runs `~/.local/bin/sessionizer` (Rex inside Rex, tmux otherwise) · `f` tmux-fzf · `x` clear · `an`/`ap` herdr agent cycle · `tn`/`tp` herdr tab cycle.
 
 ### herdr
 
@@ -260,8 +261,9 @@ Prefix is also `C-q`. Auto Title names tabs/panes from cwd, git branch, and agen
 
 **[Rex AI workflow guide](docs/rex.md)** · [Delegate work](docs/rex.md#delegate-a-task) · [Review results](docs/rex.md#review-a-delivery) · [Manage branches](docs/rex.md#manage-worktrees) · [Troubleshooting](docs/rex.md#troubleshooting)
 
-Press **Ctrl+Q**, release both keys, then press a letter. Enable **Remote Control** in Rex Settings → General for session switching.
+Press **Ctrl+Q**, release both keys, then press the next key. For cross-host search, enable **New Quick Switcher** once via Cmd+Shift+P on each Mac client. Enable **Remote Control** in Rex Settings → General for script-based session switching.
 
+- For faster remote previews and jumps, [enable SSH connection sharing](docs/rex.md#reuse-ssh-connections) for the target and jump aliases on the picker machine.
 - Open a project with `prefix+p`, start a client with `prefix+b` and find it again with `prefix+a`. Use `prefix+j` for older idle agents.
 - Ask your agent to start a subagent. Codex, Claude Code, Cursor, Grok and OpenCode prefer `ai dispatch` for authorized delegation. Workers sharing a worktree open in background tabs of the same session. Isolated development uses a separate worktree and session. Follow the result with [`ai status`, `ai wait` and `ai result`](docs/rex.md#track-a-dispatch).
 - In `prefix+w`, highlight a checkout for Git status or an unchecked branch for its latest commit. In `prefix+a/j`, highlight a task for agent status and public updates. Ctrl+/ toggles the right preview in all three pickers.
@@ -276,15 +278,17 @@ Press **Ctrl+Q**, release both keys, then press a letter. Enable **Remote Contro
 | `prefix + [` | Enter vim-style Copy Mode (`shift+cmd+c` also works) |
 | `prefix + ]` | Paste the clipboard into the focused pane |
 | `prefix + 1..9` | Go to tab |
-| `prefix + l` | Toggle to the other of the two most recently used sessions |
+| `prefix + l` | Go back one pane on remote hosts. Toggle the last picker pair locally |
 | `prefix + b` | Launch or resume an agent, or start several in independent worktrees |
 | `prefix + a` | Press Enter once to close the overview and focus the selected agent, including on an inactive tab. For an offline review, Enter visits an existing session for the recorded checkout. Ctrl+X accepts reviews. Ctrl+D removes worktrees as in prefix+w |
 | `prefix + shift+a` | Cycle backwards through all agent panes, including idle panes |
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
 | `prefix + d` | Jump to the newest unopened completion outside the current pane |
-| `prefix + f` | Pick an existing Rex session with fzf and preview |
+| `prefix + shift+f` | Search connected hosts by host and session name (Cmd+K) |
+| `prefix + f` | Search and preview sessions with fzf. Each host is cached before its rows appear. Reopening shows cached local and remote sessions while Rex refreshes them. Local sessions show only their name. Type `studio@` to find entries like `🌐 studio@api` |
+| `prefix + ← / →` | Go back / forward through pane history across hosts |
 | `prefix + w` | Returning to the primary checkout reuses its existing project session. Ctrl+D removes a clean idle worktree and its matching Rex session immediately. For local changes, active or unknown agent status, primary-root processes or relocated reviews, press y once to confirm without Enter. Any other key cancels |
-| `prefix + p` | Open the Git sessionizer floating layer (`tmux-sessionizer --rex`) with Remote Control |
+| `prefix + p` | Open the Git sessionizer floating layer (`sessionizer --rex`) with Remote Control |
 | `prefix + g` | Toggle the session's gitu floating pane |
 | `prefix + n` | Toggle the session's Neovim floating pane |
 | `prefix + m` | Toggle the session's scratch terminal floating pane |

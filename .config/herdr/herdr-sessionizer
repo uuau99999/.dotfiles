@@ -2,7 +2,7 @@
 #
 # Pick a Git repository from configured roots and focus or create its Herdr
 # workspace. The root list defaults to ~/.tmux-repo for parity with
-# tmux-sessionizer; set HERDR_REPO_FILE to point at another newline-delimited
+# sessionizer; set HERDR_REPO_FILE to point at another newline-delimited
 # file. Lines starting with # are ignored.
 
 set -euo pipefail

@@ -15,7 +15,7 @@ keymap.set("c", "W<CR>", "w<CR>")
 
 nmap("<leader>t", vim.cmd.Ex, "Open netwr")
 
--- keymap.set("n", "<C-p>", "<cmd>silent !tmux neww ~/.config/tmux/tmux-sessionizer<CR>")
+-- keymap.set("n", "<C-p>", "<cmd>silent !tmux neww ~/.local/bin/sessionizer<CR>")
 -- keymap.set("n", "<C-x>", "<cmd>silent !tmux neww ~/.config/tmux/tmux-clear<CR>")
 -- keymap.set("n", "<C-f>", "<cmd>silent !tmux neww ~/.config/tmux/tmux-fzf<CR>")
 

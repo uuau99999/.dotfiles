@@ -89,7 +89,7 @@ def isolated(cwd, keys, topic=None):
     worktree = worktree_api()
     selected = worktree["launch_agents"](cwd, jobs)
     if selected:
-        switcher = Path.home() / ".config/tmux/tmux-sessionizer"
+        switcher = Path.home() / ".local/bin/sessionizer"
         try:
             subprocess.run(["bash", str(switcher), "--rex-select", *selected], check=True)
         except (OSError, subprocess.CalledProcessError) as exc:

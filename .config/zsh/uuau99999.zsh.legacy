@@ -71,7 +71,7 @@ alias tma="tmux a"
 alias f="bash ~/.config/tmux/tmux-fzf"
 
 # tmux fzf keymapping
-# bindkey -s ^p "~/.config/tmux/tmux-sessionizer\n"
+# bindkey -s ^p "~/.local/bin/sessionizer\n"
 # bindkey -s ^f "~/.config/tmux/tmux-fzf\n"
 # bindkey -s ^x "~/.config/tmux/tmux-clear\n"
 
