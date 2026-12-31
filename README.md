@@ -278,14 +278,14 @@ Press **Ctrl+Q**, release both keys, then press the next key. For cross-host sea
 | `prefix + [` | Enter vim-style Copy Mode (`shift+cmd+c` also works) |
 | `prefix + ]` | Paste the clipboard into the focused pane |
 | `prefix + 1..9` | Go to tab |
-| `prefix + l` | Go back one pane on remote hosts. Toggle the last picker pair locally |
+| `prefix + l` | Toggle recent sessions across hosts using this Mac’s cached history. Restart the SketchyBar Rex listener after upgrades |
 | `prefix + b` | Launch or resume an agent, or start several in independent worktrees |
 | `prefix + a` | Press Enter once to close the overview and focus the selected agent, including on an inactive tab. For an offline review, Enter visits an existing session for the recorded checkout. Ctrl+X accepts reviews. Ctrl+D removes worktrees as in prefix+w |
 | `prefix + shift+a` | Cycle backwards through all agent panes, including idle panes |
 | `prefix + j` | Search all agent tasks with fzf, including idle panes |
 | `prefix + d` | Jump to the newest unread completion outside the current pane. Focusing a pane manually in foreground Rex also marks it read without accepting reviews |
 | `prefix + shift+f` | Search connected hosts by host and session name (Cmd+K) |
-| `prefix + f` | Search and preview sessions with fzf. Each host is cached before its rows appear. Reopening shows cached local and remote sessions while Rex refreshes them. Local sessions show only their name. Type `studio@` to find entries like `🌐 studio@api` |
+| `prefix + f` | From a local session, search cached sessions with fzf and preview (e.g. `🌐 studio@api`). From a remote session, open this Mac’s native Sessions list across connected hosts |
 | `prefix + ← / →` | Go back / forward through pane history across hosts |
 | `prefix + w` | Returning to the primary checkout reuses its existing project session. Ctrl+D removes a clean idle worktree and its matching Rex session immediately. For local changes, active or unknown agent status, primary-root processes or relocated reviews, press y once to confirm without Enter. Any other key cancels |
 | `prefix + p` | Open the Git sessionizer floating layer (`sessionizer --rex`) with Remote Control |

@@ -1,15 +1,39 @@
 """Bridge Rex status events to SketchyBar without reading terminal contents."""
-from concurrent.futures import ThreadPoolExecutor
-import fcntl
 import json
 import os
+import socket
+import sys
 from pathlib import Path
+
+ROOT = Path.home() / "Library/Caches/sketchybar-rex"
+SOCK = str(ROOT / "events.sock")
+
+
+def send_task(mode, arg):
+    if mode == "last-session":
+        with (ROOT / "lock").open() as lock:
+            if "mac-history" not in lock.read().split():
+                raise ValueError("Restart the SketchyBar Rex listener")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+        client.settimeout(1)
+        client.sendto(json.dumps(["tasks", mode, arg]).encode(), SOCK)
+
+
+# Rex waits for this command to exit. Skip the dashboard and review imports.
+if __name__ == "__main__" and sys.argv[1:3] == ["tasks", "last-session"]:
+    try:
+        send_task("last-session", sys.argv[3] if len(sys.argv) > 3 else "")
+    except (OSError, ValueError) as exc:
+        sys.exit(str(exc))
+    sys.exit(0)
+
+
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
 import re
 import selectors
 import shlex
-import socket
 import subprocess
-import sys
 from unicodedata import east_asian_width
 from collections import Counter
 from datetime import datetime
@@ -18,8 +42,6 @@ from time import monotonic, time
 import rex_reviews as reviews
 import rex_dispatch as dispatch
 
-ROOT = Path.home() / "Library/Caches/sketchybar-rex"
-SOCK = str(ROOT / "events.sock")
 TASKS = str(ROOT / "tasks.sock")
 REX = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 BAR = "/opt/homebrew/bin/sketchybar"
@@ -95,6 +117,102 @@ def rex(*args):
 def click_script(bid):
     # Bind the actual block when the row is drawn, before mouse events queue.
     return "click_script=" + (shlex.join([sys.executable, __file__, "focus", bid]) if bid else ":")
+
+
+# Rex exposes host-qualified session IDs through its Mac scripting dictionary.
+# Pass IDs as arguments, never as AppleScript source or session names.
+MAC_SESSION_SCRIPT = """
+on run argv
+  if not (application "Rex" is running) then return ""
+  tell application "Rex"
+    if not frontmost then return ""
+    set originID to id of current session
+    if (count argv) = 0 then return originID
+    set sourceID to item 1 of argv
+    if sourceID is not "" and originID is not sourceID and originID does not end with ("/" & sourceID) then return ""
+    repeat with i from 2 to count argv
+      set candidateID to item i of argv
+      if candidateID is not originID then
+        try
+          show (session id candidateID)
+        on error
+          -- Only resolve the full list if the cached object is unavailable.
+          set liveIDs to id of every session
+          repeat with j from i to count argv
+            set candidateID to item j of argv
+            if candidateID is not originID and liveIDs contains candidateID then
+              set destination to first session whose id is candidateID
+              if not frontmost or (id of current session) is not originID then return ""
+              show destination
+              exit repeat
+            end if
+          end repeat
+        end try
+        if (id of current session) is candidateID then return originID & linefeed & candidateID
+        exit repeat
+      end if
+    end repeat
+    return originID
+  end tell
+end run
+"""
+
+
+def mac_sessions(*args):
+    try:
+        output = subprocess.check_output(
+            ["/usr/bin/osascript", "-e", MAC_SESSION_SCRIPT, *args],
+            text=True, timeout=2, stderr=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    return [sid for sid in output.splitlines() if sid.split("/")[-1].startswith("session:")]
+
+
+class MacSessionHistory:
+    """Keep the foreground Mac's last distinct sessions independent of pane history."""
+
+    def __init__(self, pool):
+        self.pool = pool
+        self.recent = []
+        self.probe = None
+        self.future = None
+        self.next_poll = 0
+
+    def _record(self, visits):
+        for sid in visits:
+            self.recent = [sid, *(old for old in self.recent if old != sid)][:64]
+
+    def _jump(self, source):
+        visits = mac_sessions(source, *self.recent)
+        self._record(visits)
+
+    def jump(self, source):
+        # Consume a ready sample, but never wait for one or replay it after a jump.
+        if self.probe is not None:
+            if self.probe.done():
+                self._record(self.probe.result())
+            self.probe = None
+        self.future = self.pool.submit(self._jump, source)
+        self.next_poll = monotonic() + 0.5
+
+    def tick(self, probe_pool):
+        # Only the serial jump worker can update recent while a jump is pending.
+        if self.future is not None:
+            if not self.future.done():
+                return
+            self.future.result()
+            self.future = None
+        if self.probe is not None:
+            if not self.probe.done():
+                return
+            visits = self.probe.result()
+            self.probe = None
+            if not visits:
+                self.next_poll = monotonic() + 2
+            self._record(visits)
+        if monotonic() >= self.next_poll:
+            self.probe = probe_pool.submit(mac_sessions)
+            self.next_poll = monotonic() + 0.5
 
 
 def focused_block(*, foreground_only=False):
@@ -1424,12 +1542,10 @@ def task_command(mode, arg):
         if not any(row[0] == arg for row in rows):
             return
         arg = [arg, os.getenv("REX_BLOCK", "")]
-    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
-        client.settimeout(1)
-        client.sendto(json.dumps(["tasks", mode, arg]).encode(), SOCK)
+    send_task(mode, arg)
 
 
-def serve(pool, review_pool):
+def serve(pool, review_pool, history_pool):
     lock = (ROOT / "lock").open("a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1437,7 +1553,7 @@ def serve(pool, review_pool):
         return
     # Only the lock owner may advertise the running listener's capabilities.
     lock.truncate(0)
-    lock.write("overview-v2\n")
+    lock.write("overview-v2 mac-history\n")
     lock.flush()
     Path(SOCK).unlink(missing_ok=True)
     control = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -1453,6 +1569,7 @@ def serve(pool, review_pool):
     ui = Island(ROOT / "cursor-running.json", reviews.Recorder(review_pool, rex))
     stream = None
     scans = Reconciler()
+    history = MacSessionHistory(history_pool)
     retry = check_at = cleanup_at = 0
     cleanup_job = None
     bar_ready = False
@@ -1491,6 +1608,7 @@ def serve(pool, review_pool):
                 sel.register(stream.stdout, selectors.EVENT_READ)
                 buf = b""
                 scans = Reconciler()
+            history.tick(pool)
             if stream:
                 scans.tick(ui, pool)
                 ui.sync_manual_reads(pool)
@@ -1511,6 +1629,8 @@ def serve(pool, review_pool):
                         packet = json.loads(payload)
                         if isinstance(packet, dict):
                             scans.hook(ui, packet)
+                        elif packet[:2] == ["tasks", "last-session"] and isinstance(packet[2], str):
+                            history.jump(packet[2])
                         elif packet[:2] == ["tasks", "review"] and address:
                             handle_review(ui, control, address, packet[2])
                         else:
@@ -1594,7 +1714,8 @@ def main():
     ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     if sys.argv[1:] == ["listen"]:
         with ThreadPoolExecutor(max_workers=2) as pool, ThreadPoolExecutor(max_workers=3) as review_pool:
-            serve(pool, review_pool)
+            with ThreadPoolExecutor(max_workers=1) as history_pool:
+                serve(pool, review_pool, history_pool)
         return
     sender = os.getenv("SENDER", "forced")
     msg = [sender, os.getenv("NAME"), os.getenv("SCROLL_DELTA")]

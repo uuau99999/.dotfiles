@@ -158,59 +158,16 @@ rex.action{
   end,
 }
 
--- Remote session.select can leave the previous floating block out of
--- focus history. The picker records both endpoints of its successful switch.
-local function picker_peer(current)
-  local file = io.open(home .. "/.config/rex/picker-pair", "r")
-  if not file then return end
-  local a, b = file:read("*l"), file:read("*l")
-  file:close()
-  local target
-  if current == a then target = b elseif current == b then target = a end
-  if target ~= current then return target end
-end
-
+-- The Mac listener tracks full session IDs across all connected hosts.
 rex.action{
   name = "last_session",
   title = "Session: Go to Last Session",
   category = "Session",
   run = function(ctx)
-    -- session.select resolves IDs on one server. Only the client owns
-    -- navigation history across hosts, including jumps made by fzf.
-    local function go_back()
-      rex.client.queue("client.navigate.back", {})
-    end
-    if ctx.server and ctx.server ~= "" then return go_back() end
-
-    local current = ctx.session_id
-    if not current then
-      local view = rex.call("session.view", {})
-      current = view and view.session_id
-    end
-    if not current then return go_back() end
-
-    -- Older clients can omit the server context. Check both endpoints.
-    local list = rex.call("session.list", {})
-    local live = {}
-    for _, session in ipairs((list and list.sessions) or {}) do
-      live[session.session_id] = true
-    end
-    if not live[current] then return go_back() end
-
-    local peer = picker_peer(current)
-    if live[peer] then
-      rex.client.queue("session.select", { session_id = peer })
-      return
-    end
-
-    -- Omit cursor so repeated presses toggle instead of walking back.
-    local r, err = rex.call("focus_history.reverse", {
-      not_session_id = current,
-    })
-    if not r then error(err or "focus_history.reverse failed", 0) end
-    if not r.reversed or not r.session_id or r.session_id == current then return end
-    if not live[r.session_id] then return go_back() end
-    rex.client.queue("session.select", { session_id = r.session_id })
+    -- Only enqueue here. The app must be free to answer the listener.
+    local r = rex.exec({ "/usr/bin/python3", home .. "/.config/sketchybar/plugins/rex_agents.py",
+      "tasks", "last-session", ctx.session_id or "" }, { timeout = 3 })
+    if not r or not r.ok then error("Restart the SketchyBar Rex listener", 0) end
   end,
 }
 
@@ -458,9 +415,17 @@ rex.bind("ctrl+q>w", "open_branch_worktree")
 
 rex.action{
   name = "open_session_picker",
-  title = "Session: Pick Existing Session (fzf)",
+  title = "Session: Pick Existing Session",
   category = "Session",
-  run = function(ctx) open_shell_picker(ctx, "session-picker", "--rex-sessions") end,
+  run = function(ctx)
+    -- A layer runs on the session's server. Keep remote navigation on the Mac
+    -- so the picker uses this client's connections and never exports its cache.
+    if ctx.server and ctx.server ~= "" then
+      rex.client.queue("session.switch", {})
+      return
+    end
+    open_shell_picker(ctx, "session-picker", "--rex-sessions")
+  end,
 }
 
 rex.action{

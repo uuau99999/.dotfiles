@@ -6,11 +6,78 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / ".config/sketchybar/plugins"))
 import rex_agents as rex
+
+
+class MacSessionHistoryTests(unittest.TestCase):
+    @patch.object(rex, "mac_sessions")
+    def test_toggles_full_ids_without_recording_same_session_twice(self, probe):
+        a, b, c = "local/session:a", "mini/session:same", "mac/session:same"
+        probe.side_effect = [[a], [b], [b], [], [c], [c, b], [b, c]]
+        with rex.ThreadPoolExecutor(max_workers=1) as pool:
+            history = rex.MacSessionHistory(pool)
+            for _ in range(5):
+                history.next_poll = 0
+                history.tick(pool)
+                history.probe.result(timeout=2)
+                history.next_poll = float("inf")
+                history.tick(pool)
+            self.assertEqual(history.recent, [c, b, a])
+            history.jump("session:same")
+            history.future.result(timeout=2)
+            probe.assert_called_with("session:same", c, b, a)
+            history.jump("session:same")
+            history.future.result(timeout=2)
+            probe.assert_called_with("session:same", b, c, a)
+
+    @patch.object(rex, "mac_sessions")
+    def test_cached_jump_bypasses_pending_probe_and_discards_stale_result(self, probe):
+        a, b = "local/session:a", "mini/session:b"
+        gate = Future()
+        samples = Mock()
+        samples.submit.return_value = gate
+        probe.return_value = [b, a]
+        with rex.ThreadPoolExecutor(max_workers=1) as pool:
+            history = rex.MacSessionHistory(pool)
+            history.recent = [b, a]
+            history.tick(samples)
+            history.jump("session:b")
+            history.future.result(timeout=2)
+            probe.assert_called_once_with("session:b", b, a)
+            self.assertFalse(gate.done())
+            gate.set_result([b])
+            history.tick(samples)
+            self.assertEqual(history.recent, [a, b])
+
+    @patch.object(rex, "mac_sessions", return_value=[])
+    def test_ready_probe_is_used_before_jump(self, probe):
+        with rex.ThreadPoolExecutor(max_workers=1) as pool:
+            history = rex.MacSessionHistory(pool)
+            history.probe = Future()
+            history.probe.set_result(["mini/session:a"])
+            history.jump("session:b")
+            history.future.result(timeout=2)
+            probe.assert_called_once_with("session:b", "mini/session:a")
+
+    @patch.object(subprocess, "check_output")
+    def test_history_uses_opaque_ids_and_ignores_failed_probes(self, run):
+        run.return_value = "mini/session:a\nmac/session:b\n"
+        self.assertEqual(rex.mac_sessions("session:a", "mac/session:b"),
+                         ["mini/session:a", "mac/session:b"])
+        self.assertEqual(run.call_args.args[0][-2:], ["session:a", "mac/session:b"])
+        run.side_effect = subprocess.TimeoutExpired("osascript", 2)
+        self.assertEqual(rex.mac_sessions(), [])
+
+    def test_older_listener_rejects_session_jump(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(rex, "ROOT", Path(tmp)):
+            (Path(tmp) / "lock").write_text("overview-v2\n")
+            with self.assertRaises(ValueError):
+                rex.task_command("last-session", "session:a")
 
 
 class Tasks(unittest.TestCase):
@@ -394,7 +461,6 @@ class Tasks(unittest.TestCase):
 class Reviews(unittest.TestCase):
     def setUp(self):
         from contextlib import ExitStack
-        import tempfile
         stack = ExitStack()
         self.addCleanup(stack.close)
         home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()

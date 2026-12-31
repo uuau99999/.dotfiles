@@ -24,11 +24,12 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
 
 - Prefix: **`C-q`**.
   `prefix+Shift+f` binds directly to the client action `session.switch` (Cmd+K). Enable New Quick Switcher per Mac client for cross-host search. Use `prefix+Left/Right` for client pane history. Keep native navigation independent of server-local picker-pair.
-  `prefix+f` uses `sessionizer --rex-sessions` with the invoking ctx.client_id. Render cached local and remote rows before waiting for Rex. Apply current picker history to cached local rows. Refresh local and remote lists concurrently and persist each completed host before displaying it. Keep the cache per invoking client and exclude preview contents. Keep host, destination client ID and session ID separate from the searchable `🌐 host@session` label. Keep local session names unprefixed. Only select through a unique connected app label on the target server. Test with tests/test_rex_sessions.py.
+  When `ctx.server` identifies a remote session, `prefix+f` queues `session.switch` on the invoking client before any session or layer call. Never start a remote picker or transfer local cache data.
+  In local sessions, `prefix+f` uses `sessionizer --rex-sessions` with the invoking ctx.client_id. Render cached local and remote rows before waiting for Rex. Apply current picker history to cached local rows. Refresh local and remote lists concurrently and persist each completed host before displaying it. Keep the cache per invoking client and exclude preview contents. Keep host, destination client ID and session ID separate from the searchable `🌐 host@session` label. Keep local session names unprefixed. Only select through a unique connected app label on the target server. Test with tests/test_rex_sessions.py.
   `prefix+p` runs `sessionizer --rex` for Git repositories.
   For remote list, preview and selection, see the shared SSH path in the tmux guide. Keep client IDs on the target server and fall back to the Rex CLI for custom routes.
   Resolve the Rex executable before launching fzf and pass its quoted path to the preview shell, which can reset PATH.
-  Always launch a new floating layer and shell for `prefix+f/p/a/j/w/b`.
+  Always launch a new floating layer and shell for local `prefix+f` and for `prefix+p/a/j/w/b`.
   Never park or wake pickers.
   Close legacy minimized layers only in the active window with a matching idle marker.
   Start fzf concurrently with the live session or repository listing.
@@ -38,7 +39,7 @@ Keep the [Rex user guide](../../docs/rex.md) and README shortcut table in sync. 
 - `prefix+f/p/w` and isolated launches from `prefix+b` record same-host destination and source IDs in writable `~/.config/rex/picker-pair` after a successful switch.
   Keep those two IDs first, followed by older live IDs in most recently used order.
   `prefix+f` uses fzf’s default bottom prompt and lists recent sessions first from the bottom, then unvisited sessions in Rex order, with the current session last.
-  `prefix+l` queues `client.navigate.back` for a remote action context. Locally, toggle the first two IDs when both sessions exist, otherwise use `focus_history.reverse` excluding the current session. Check both endpoints against session.list before session.select. Fall back to client navigation for foreign IDs.
+  `prefix+l` enqueues `tasks last-session` on the Mac for local and remote contexts. Keep the listener's foreground session history independent of picker-pair ordering. Never call back into Rex synchronously from rex.exec.
 - Session names use the repo `basename` with no `tr . _`. Picker sessions start a plain shell in the selected directory. Dispatch starts the agent directly.
 - `pick_git_session` remains in `init.lua` unbound, for rollback to Rex's native palette.
 - Switching the visible session from the script requires Remote Control in Rex Settings > General.

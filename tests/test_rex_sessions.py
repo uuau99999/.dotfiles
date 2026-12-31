@@ -228,47 +228,77 @@ exit 1
 
 @unittest.skipUnless(shutil.which("nvim"), "requires a Lua runtime via Neovim")
 class LastSessionTests(unittest.TestCase):
-    def test_remote_history_and_local_pair(self):
+    def test_local_and_remote_enqueue_the_same_mac_action(self):
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            pair = root / ".config/rex/picker-pair"
-            pair.parent.mkdir(parents=True)
-            pair.write_text("a\nb\n")
-            harness = root / "check.lua"
+            harness = Path(folder) / "check.lua"
             harness.write_text(r'''
-local action, queued, previous
+local action, binding, source
 local function noop() end
 rex = {
-  mode = noop, bind = noop, unbind = noop,
+  mode = noop, unbind = noop,
+  bind = function(key, name) if key == "ctrl+q>l" then binding = name end end,
   action = function(spec)
     if spec.name == "last_session" then action = spec.run end
   end,
-  call = function(method, args)
-    if method == "session.list" then
-      return {sessions = {{session_id="a"}, {session_id="b"}, {session_id="c"}}}
-    end
-    assert(method == "focus_history.reverse" and args.not_session_id == "c")
-    return {reversed=true, session_id=previous}
+  exec = function(args)
+    assert(args[2] == os.getenv("HOME") .. "/.config/sketchybar/plugins/rex_agents.py")
+    assert(args[3] == "tasks" and args[4] == "last-session")
+    source = args[5]
+    return {ok=true}
   end,
-  client = {queue = function(name, args)
-    assert(not queued)
-    queued = args.session_id or name
+}
+dofile(".config/rex/init.lua")
+assert(binding == "last_session")
+action({server="remote", session_id="away"})
+assert(source == "away")
+action({session_id="here"})
+assert(source == "here")
+rex.exec = function() return {ok=false} end
+assert(not pcall(action, {session_id="here"}))
+''')
+            subprocess.run(["nvim", "--headless", "-u", "NONE", "-i", "NONE", "-l", str(harness)],
+                           cwd=SCRIPT.parents[2], env=dict(os.environ, HOME=folder),
+                           check=True, timeout=10)
+
+
+@unittest.skipUnless(shutil.which("nvim"), "requires a Lua runtime via Neovim")
+class SessionPickerRoutingTests(unittest.TestCase):
+    def test_remote_uses_client_and_local_keeps_fzf(self):
+        with tempfile.TemporaryDirectory() as folder:
+            harness = Path(folder) / "picker.lua"
+            harness.write_text(r'''
+local actions, bindings, queued, layers = {}, {}, 0, 0
+rex = {
+  mode = function() end,
+  bind = function(key, name) bindings[key] = name end,
+  action = function(spec) actions[spec.name] = spec.run end,
+  client = {queue = function(name)
+    assert(name == "session.switch")
+    queued = queued + 1
   end},
 }
 dofile(".config/rex/init.lua")
-local function check(ctx, expected)
-  queued = nil
-  action(ctx)
-  assert(queued == expected, tostring(queued) .. " expected " .. expected)
-end
-check({server="remote", session_id="a"}, "client.navigate.back")
-check({session_id="foreign"}, "client.navigate.back")
-check({session_id="a"}, "b")
-check({session_id="b"}, "a")
-previous = "foreign"
-check({session_id="c"}, "client.navigate.back")
-previous = "b"
-check({session_id="c"}, "b")
+local pick = actions[bindings["ctrl+q>f"]]
+assert(bindings["ctrl+q>shift+f"] == "session.switch")
+-- No session or block API exists here. A remote layer would fail the test.
+pick({server="remote-host", session_id="away"})
+assert(queued == 1)
+rex.session = {
+  view = function() return {session_id="here", active_window_id="win"} end,
+  new_layer = function(opts)
+    assert(opts.window_id == "win")
+    local cmd = opts.layout.options.command
+    assert(cmd[2] == os.getenv("HOME") .. "/.local/bin/sessionizer")
+    assert(table.concat(cmd, " ", 3) == "--rex-sessions --picker-client mac --session-id here")
+    layers = layers + 1
+    return {}
+  end,
+}
+rex.block = {call = function() return {} end}
+rex.layout = {block = function(opts) return opts end}
+pick({client_id="mac"})
+pick({server="", client_id="mac"})
+assert(queued == 1 and layers == 2)
 ''')
             subprocess.run(["nvim", "--headless", "-u", "NONE", "-i", "NONE", "-l", str(harness)],
                            cwd=SCRIPT.parents[2], env=dict(os.environ, HOME=folder),
