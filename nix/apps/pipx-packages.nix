@@ -65,7 +65,7 @@ let
   # Generate install commands for a package
   genInstallScript = pkg: ''
     # Check if venv is broken (missing python executable)
-    VENV_PYTHON="$HOME/.local/pipx/venvs/${pkg.name}/bin/python"
+    VENV_PYTHON="$PIPX_ROOT/venvs/${pkg.name}/bin/python"
     NEED_INSTALL=false
 
     if ! echo "$INSTALLED_PKGS" | grep -qx "${pkg.name}"; then
@@ -98,15 +98,17 @@ in
       if [ -x "$PIPX_CMD" ]; then
         echo "Syncing pipx packages..."
 
+        PIPX_ROOT=$("$PIPX_CMD" environment --value PIPX_HOME)
+        test -n "$PIPX_ROOT"
         # Get list of installed packages
-        INSTALLED_PKGS=$($PIPX_CMD list --short 2>/dev/null | awk '{print $1}' || true)
+        INSTALLED_PKGS=$($PIPX_CMD list --short 2>/dev/null | ${pkgs.gawk}/bin/awk '{print $1}' || true)
 
         # Remove broken venvs (pointing to missing Python)
         for pkg in $INSTALLED_PKGS; do
-          VENV_PYTHON="$HOME/.local/pipx/venvs/$pkg/bin/python"
-          if [ -d "$HOME/.local/pipx/venvs/$pkg" ] && [ ! -e "$VENV_PYTHON" ]; then
+          VENV_PYTHON="$PIPX_ROOT/venvs/$pkg/bin/python"
+          if [ -d "$PIPX_ROOT/venvs/$pkg" ] && [ ! -e "$VENV_PYTHON" ]; then
             echo "Removing broken venv for $pkg..."
-            $PIPX_CMD uninstall --yes "$pkg" 2>/dev/null || rm -rf "$HOME/.local/pipx/venvs/$pkg"
+            $PIPX_CMD uninstall --yes "$pkg" 2>/dev/null || rm -rf "$PIPX_ROOT/venvs/$pkg"
             INSTALLED_PKGS=$(echo "$INSTALLED_PKGS" | grep -v "^$pkg$" || true)
           fi
         done
